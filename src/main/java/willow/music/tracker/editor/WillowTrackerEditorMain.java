@@ -190,11 +190,13 @@ public final class WillowTrackerEditorMain {
 
         // 30 fps lightweight visual refresh (animates top CRT + all 10 per-track channel waveforms smoothly!)
         Timer uiTimer = new Timer(33, e -> {
+            model.setScopeViewVisible(matrix.isShowing());
             matrix.syncPlayheadFromModel();
             if (model.isPlaybackRunning()) {
                 matrix.repaint();
             }
             console.refreshLiveVisuals();
+            if (model.playbackError() != null) statusLeft.setText("音频输出异常：" + model.playbackError());
         });
         uiTimer.start();
 

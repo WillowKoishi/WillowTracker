@@ -234,7 +234,10 @@ public final class TrackerConsolePanel extends JPanel {
         c.gridx = 0;
         c.weightx = 0.44;
         c.insets = new Insets(0, 0, 2, 5);
-        crtDeck.add(sectionLabel("实时性能监视 (DSP/内存/复音)"), c);
+        JButton audioSettings = RetroTrackerStyle.retroButton("音频设置 / 性能报告");
+        audioSettings.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        audioSettings.addActionListener(e -> AudioSettingsDialog.show(this, model));
+        crtDeck.add(audioSettings, c);
 
         c.gridx = 1;
         c.weightx = 0.56;
@@ -613,6 +616,7 @@ public final class TrackerConsolePanel extends JPanel {
 
         PerfMonitorCanvas() {
             setBackground(RetroTrackerStyle.BG_CRT);
+            setToolTipText("R=PCM Ring 断粮；S=意外 JavaSound STOP；D=DSP 调用超期。详细分位数和延迟见音频设置/性能报告。");
         }
 
         @Override
@@ -641,7 +645,7 @@ public final class TrackerConsolePanel extends JPanel {
             g2.fillOval(7, 6, 6, 6);
             g2.setColor(loadCol);
             g2.drawString(String.format("DSP %4.1f%%", pf.dspCpuPct()), 17, 14);
-            String peakTxt = String.format("峰%4.1f%%", pf.dspCpuPeakPct());
+            String peakTxt = String.format("衰峰%4.1f%%", pf.dspCpuPeakPct());
             g2.setColor(RetroTrackerStyle.TEXT_DIM);
             g2.drawString(peakTxt, Math.max(92, w - 6 - fm.stringWidth(peakTxt)), 14);
 
@@ -687,7 +691,7 @@ public final class TrackerConsolePanel extends JPanel {
             int yRow4 = h - 7;
             g2.setColor(RetroTrackerStyle.COL_SCOPE_R);
             g2.drawString(String.format("块 %.1f/%.0fms", pf.renderMs(), pf.budgetMs()), 6, yRow3);
-            String errTxt = String.format("欠载:%d 超:%d", pf.hardwareUnderrunCount(), pf.renderDeadlineMissCount());
+            String errTxt = String.format("R%d S%d D%d", model.ringUnderflows(), pf.hardwareUnderrunCount(), pf.renderDeadlineMissCount());
             g2.setColor((pf.hardwareUnderrunCount() > 0 || pf.renderDeadlineMissCount() > 0)
                     ? RetroTrackerStyle.COL_ACCENT_RED : RetroTrackerStyle.COL_ROW_BAR);
             g2.drawString(errTxt, Math.max(96, w - 6 - fm.stringWidth(errTxt)), yRow3);

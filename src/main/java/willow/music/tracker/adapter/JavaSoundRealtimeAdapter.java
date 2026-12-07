@@ -1,235 +1,408 @@
 package willow.music.tracker.adapter;
 
 import willow.music.tracker.api.TrackerPlayer;
+import willow.music.tracker.core.diagnostics.TimingStats;
 
-import javax.sound.sampled.AudioFormat;
-import javax.sound.sampled.AudioSystem;
-import javax.sound.sampled.LineEvent;
-import javax.sound.sampled.LineListener;
-import javax.sound.sampled.LineUnavailableException;
-import javax.sound.sampled.SourceDataLine;
+import javax.sound.sampled.*;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 
 /**
- * Optional JavaSound real-time playback adapter living outside {@code core/}.
- *
- * <p>Features configurable write block size (256/512/1024 frames), low-latency 40 ms hardware ring
- * buffer by default, dynamic startup prefill scaled to actual device buffer capacity, clean ~8 ms
- * fade-in/fade-out on start and stop, real {@link LineListener} hardware underrun tracking
- * (distinguishing intentional close vs unexpected device STOP), and buffer low-watermark telemetry.
+ * Optional JavaSound host. Core rendering and PCM encoding have one owner; only the output
+ * consumer touches the device. DIRECT mode is retained for controlled A/B diagnostics.
  */
 public final class JavaSoundRealtimeAdapter implements AutoCloseable {
-
     public static final int MIN_WRITE_FRAMES = 256;
-    public static final int DEFAULT_WRITE_FRAMES = 512; // ~10.7 ms @ 48 kHz
+    public static final int DEFAULT_WRITE_FRAMES = 512;
     public static final double DEFAULT_TARGET_BUFFER_MS = 40.0;
+    public enum Mode { DIRECT, BUFFERED }
+
+    public record Settings(int writeFrames, double hardwareBufferMs, int ringCapacityBlocks,
+                           int targetFillBlocks, double prefillRatio, Mode mode, boolean timingEnabled) {
+        public Settings(int frames, double ms, int capacity, int target, double prefill, Mode mode) {
+            this(frames, ms, capacity, target, prefill, mode, true);
+        }
+        public Settings {
+            if (writeFrames < 256 || writeFrames > 2048 || !Double.isFinite(hardwareBufferMs)
+                    || hardwareBufferMs < 20 || hardwareBufferMs > 250
+                    || ringCapacityBlocks < 2 || ringCapacityBlocks > 128 || Integer.bitCount(ringCapacityBlocks) != 1
+                    || targetFillBlocks < 1 || targetFillBlocks > ringCapacityBlocks
+                    || !Double.isFinite(prefillRatio) || prefillRatio <= 0 || prefillRatio > 1) {
+                throw new IllegalArgumentException("Invalid realtime output settings");
+            }
+            Objects.requireNonNull(mode, "mode");
+        }
+        public static Settings defaults(int frames, double ms) {
+            return new Settings(Math.max(256, Math.min(2048, frames)), Math.max(20, Math.min(250, ms)),
+                    8, 2, .5, Mode.BUFFERED);
+        }
+    }
+
+    @FunctionalInterface
+    interface LineFactory { SourceDataLine create(AudioFormat format) throws LineUnavailableException; }
 
     private final TrackerPlayer player;
-    private final int writeFrames;
-    private final double targetBufferMs;
-    private final float[] leftBuf;
-    private final float[] rightBuf;
-    private final byte[] pcmBytes;
+    private final Settings settings;
+    private final LineFactory lineFactory;
+    private final float[] leftBuf, rightBuf;
+    private final byte[] directPcm, silence;
+    private volatile SourceDataLine line;
+    private Thread producerThread, outputThread;
+    private volatile boolean running, inPrefill, closing, intentionalStop, deviceStarted;
+    private volatile int openBufferBytes, prefillFramesWritten, consumerOffsetBytes;
+    private volatile float minBufferFillPct = 100;
+    private volatile int minRingBlocks;
+    private volatile long ringUnderflows, lowWaterAlerts, writtenFrames;
+    private volatile Throwable failure;
+    private long renderedFrames;
+    private final AtomicLong unexpectedStops = new AtomicLong();
+    private final AtomicLong startEvents = new AtomicLong();
+    private final AtomicLong stopEvents = new AtomicLong();
+    private PcmRing ring;
 
-    private SourceDataLine line;
-    private Thread audioThread;
-    private volatile boolean running;
-    private volatile boolean inPrefill;
-    private volatile boolean fadingOut;
-    private volatile boolean intentionalStop;
-    private volatile int openBufferBytes;
-    private volatile float minBufferFillPct = 100.0f;
-    private final AtomicLong hardwareUnderrunCount = new AtomicLong(0L);
+    private final TimingStats renderStats = new TimingStats();
+    private final TimingStats startupRenderStats = new TimingStats();
+    private final TimingStats encodeStats = new TimingStats();
+    private final TimingStats writeStats = new TimingStats();
+    private final TimingStats cycleStats = new TimingStats();
+    private final TimingStats producerWaitStats = new TimingStats();
+    private final TimingStats consumerWaitStats = new TimingStats();
 
-    private final LineListener lineListener = event -> {
-        if (event.getType() == LineEvent.Type.STOP && running && !intentionalStop && !fadingOut) {
-            hardwareUnderrunCount.incrementAndGet();
+    private final LineListener listener = event -> {
+        if (event.getType() == LineEvent.Type.START) startEvents.incrementAndGet();
+        if (event.getType() == LineEvent.Type.STOP) {
+            stopEvents.incrementAndGet();
+            if (running && deviceStarted && !intentionalStop) unexpectedStops.incrementAndGet();
         }
     };
 
-    public JavaSoundRealtimeAdapter(TrackerPlayer player, int blockFrames) {
-        this(player, blockFrames, DEFAULT_TARGET_BUFFER_MS);
+    public JavaSoundRealtimeAdapter(TrackerPlayer player, int frames) {
+        this(player, frames, DEFAULT_TARGET_BUFFER_MS);
+    }
+    public JavaSoundRealtimeAdapter(TrackerPlayer player, int frames, double ms) {
+        this(player, Settings.defaults(frames, ms));
+    }
+    public JavaSoundRealtimeAdapter(TrackerPlayer player, Settings settings) {
+        this(player, settings, AudioSystem::getSourceDataLine);
+    }
+    JavaSoundRealtimeAdapter(TrackerPlayer player, Settings settings, LineFactory factory) {
+        this.player = Objects.requireNonNull(player);
+        this.settings = Objects.requireNonNull(settings);
+        lineFactory = Objects.requireNonNull(factory);
+        leftBuf = new float[settings.writeFrames()];
+        rightBuf = new float[settings.writeFrames()];
+        directPcm = new byte[settings.writeFrames() * 4];
+        silence = new byte[directPcm.length];
+        minRingBlocks = settings.ringCapacityBlocks();
     }
 
-    public JavaSoundRealtimeAdapter(TrackerPlayer player, int blockFrames, double targetBufferMs) {
-        this.player = player;
-        this.writeFrames = Math.max(MIN_WRITE_FRAMES, Math.min(2048, blockFrames));
-        this.targetBufferMs = Math.max(20.0, Math.min(250.0, targetBufferMs));
-        this.leftBuf = new float[this.writeFrames];
-        this.rightBuf = new float[this.writeFrames];
-        this.pcmBytes = new byte[this.writeFrames * 4]; // 16-bit stereo = 4 bytes/frame
-    }
-
+    /** Each adapter is a single playback session; restart with a new instance after close. */
     public synchronized void start() throws LineUnavailableException {
-        if (running) {
-            return;
-        }
-        int sr = Math.max(8000, player.getSampleRate());
-        AudioFormat format = new AudioFormat(sr, 16, 2, true, false);
-        line = AudioSystem.getSourceDataLine(format);
-
-        // Compute target buffer (~40 ms default) aligned cleanly to writeFrames * 4 (at least 2 write blocks)
-        int targetFrames = Math.max(writeFrames * 2, (int) Math.round(sr * (targetBufferMs * 0.001)));
-        int alignedBlocks = Math.max(2, (targetFrames + writeFrames - 1) / writeFrames);
-        int requestedBytes = alignedBlocks * writeFrames * 4;
-        line.open(format, requestedBytes);
-        this.openBufferBytes = line.getBufferSize();
-        this.minBufferFillPct = 100.0f;
-        this.hardwareUnderrunCount.set(0L);
-        this.intentionalStop = false;
-        this.fadingOut = false;
-        line.addLineListener(lineListener);
-
-        // Dynamically compute startup prefill blocks (~50% of actual opened hardware buffer, at least 1 block)
-        int actualFrames = Math.max(writeFrames, this.openBufferBytes / 4);
-        int prefillBlocks = Math.max(1, Math.min(3, Math.max(1, (actualFrames / writeFrames) / 2)));
-
-        this.inPrefill = true;
+        if (running) return;
+        if (outputThread != null) throw new IllegalStateException("Create a new output session after close");
+        AudioFormat format = new AudioFormat(player.getSampleRate(), 16, 2, true, false);
+        SourceDataLine opened = lineFactory.create(format);
         try {
-            for (int p = 0; p < prefillBlocks; p++) {
-                renderAndEncode(p == 0, false);
-                line.write(pcmBytes, 0, pcmBytes.length);
+            int frames = Math.max(settings.writeFrames() * 2,
+                    (int) Math.ceil(player.getSampleRate() * settings.hardwareBufferMs() / 1000));
+            int blocks = (frames + settings.writeFrames() - 1) / settings.writeFrames();
+            opened.open(format, blocks * settings.writeFrames() * 4);
+            openBufferBytes = opened.getBufferSize();
+            if (openBufferBytes < 4 || openBufferBytes % 4 != 0) throw new IllegalStateException("Invalid device buffer size");
+            opened.addLineListener(listener);
+            line = opened;
+            ring = new PcmRing(settings.ringCapacityBlocks(), settings.writeFrames() * 4);
+            inPrefill = true;
+            running = true;
+            outputThread = new Thread(this::consume, "WillowTracker-Output");
+            outputThread.setDaemon(true);
+            outputThread.setPriority(Thread.MAX_PRIORITY);
+            if (settings.mode() == Mode.BUFFERED) {
+                producerThread = new Thread(this::produce, "WillowTracker-DSP");
+                producerThread.setDaemon(true);
+                producerThread.setPriority(Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 2));
+                producerThread.start();
             }
-        } finally {
-            this.inPrefill = false;
+            outputThread.start();
+        } catch (RuntimeException | LineUnavailableException ex) {
+            running = false;
+            opened.close();
+            throw ex;
         }
-
-        line.start();
-        running = true;
-        audioThread = new Thread(this::renderLoop, "WillowTracker-JavaSound");
-        audioThread.setPriority(Thread.MAX_PRIORITY);
-        audioThread.setDaemon(true);
-        audioThread.start();
     }
 
-    private void renderLoop() {
-        while (running) {
-            boolean doFadeOut = this.fadingOut;
-            renderAndEncode(false, doFadeOut);
-            SourceDataLine activeLine = this.line;
-            if ((!running && !doFadeOut) || activeLine == null) {
-                break;
-            }
-            // Observe steady-state buffer low watermark right before writing next block
-            if (!doFadeOut && !inPrefill && openBufferBytes > 0) {
-                int used = Math.max(0, openBufferBytes - activeLine.available());
-                float pct = Math.min(100.0f, (used * 100.0f) / openBufferBytes);
-                if (pct < minBufferFillPct) {
-                    minBufferFillPct = pct;
+    static int prefillFrames(int bufferBytes, double ratio) {
+        int actualFrames = bufferBytes / 4;
+        return Math.min(actualFrames, Math.max(1, (int) Math.ceil(actualFrames * ratio)));
+    }
+
+    private long budgetNs(int frames) { return frames * 1_000_000_000L / player.getSampleRate(); }
+
+    private void produce() {
+        try {
+            while (running && !closing) {
+                byte[] slot = ring.producerBuffer();
+                if (slot == null || ring.size() >= settings.targetFillBlocks()) {
+                    long t = System.nanoTime();
+                    LockSupport.parkNanos(this, 200_000L);
+                    if (settings.timingEnabled()) producerWaitStats.record(System.nanoTime() - t, 0);
+                    continue;
                 }
+                renderAndEncode(slot, settings.writeFrames());
+                if (!running || closing) break;
+                ring.publish(slot.length);
+                LockSupport.unpark(outputThread);
             }
-            activeLine.write(pcmBytes, 0, pcmBytes.length);
-            if (doFadeOut) {
-                running = false;
-                break;
-            }
-        }
+        } catch (Throwable ex) { fail(ex); }
     }
 
-    private void renderAndEncode(boolean applyFadeIn, boolean applyFadeOut) {
-        player.render(leftBuf, rightBuf, 0, writeFrames);
-        int sr = Math.max(8000, player.getSampleRate());
-        int fadeInSamples = applyFadeIn ? Math.min(Math.max(128, (int) (sr * 0.006)), writeFrames) : 0;
-        int fadeOutSamples = applyFadeOut ? Math.min(Math.max(128, (int) (sr * 0.008)), writeFrames) : 0;
-        for (int i = 0; i < writeFrames; i++) {
-            float gain = 1.0f;
-            if (applyFadeIn && i < fadeInSamples) {
-                gain *= (i / (float) fadeInSamples);
-            }
-            if (applyFadeOut) {
-                if (i < fadeOutSamples) {
-                    gain *= 1.0f - (i / (float) fadeOutSamples);
+    private void renderAndEncode(byte[] target, int frames) {
+        long t = System.nanoTime();
+        player.render(leftBuf, rightBuf, 0, frames);
+        long elapsed = System.nanoTime() - t;
+        if (settings.timingEnabled()) {
+            if (inPrefill) startupRenderStats.record(elapsed, 0);
+            else renderStats.record(elapsed, budgetNs(frames));
+        }
+        t = System.nanoTime();
+        int fadeSamples = Math.max(1, (int) (player.getSampleRate() * .006));
+        for (int i = 0; i < frames; i++) {
+            float gain = Math.min(1f, (renderedFrames + i) / (float) fadeSamples);
+            encode(target, i * 4, leftBuf[i] * gain, rightBuf[i] * gain);
+        }
+        renderedFrames += frames;
+        if (settings.timingEnabled()) encodeStats.record(System.nanoTime() - t, 0);
+    }
+
+    private void consume() {
+        SourceDataLine device = line;
+        boolean wasLow = false;
+        try {
+            int remainingPrefill = prefillFrames(openBufferBytes, settings.prefillRatio());
+            while (running && !closing && remainingPrefill > 0) {
+                if (settings.mode() == Mode.DIRECT) {
+                    int n = Math.min(settings.writeFrames(), remainingPrefill);
+                    renderAndEncode(directPcm, n);
+                    if (!writeFully(device, directPcm, 0, n * 4)) return;
+                    prefillFramesWritten += n;
+                    remainingPrefill -= n;
                 } else {
-                    gain = 0.0f;
+                    byte[] pcm = awaitPcm(device, true);
+                    if (pcm == null) return;
+                    int nBytes = Math.min(ring.consumerBytes() - consumerOffsetBytes, remainingPrefill * 4);
+                    if (!writeFully(device, pcm, consumerOffsetBytes, nBytes)) return;
+                    consumerOffsetBytes += nBytes;
+                    prefillFramesWritten += nBytes / 4;
+                    remainingPrefill -= nBytes / 4;
+                    releaseIfConsumed();
                 }
             }
-            short l = floatToPcm16(leftBuf[i] * gain);
-            short r = floatToPcm16(rightBuf[i] * gain);
-            int p = i * 4;
-            pcmBytes[p] = (byte) (l & 0xFF);
-            pcmBytes[p + 1] = (byte) ((l >>> 8) & 0xFF);
-            pcmBytes[p + 2] = (byte) (r & 0xFF);
-            pcmBytes[p + 3] = (byte) ((r >>> 8) & 0xFF);
+            if (!running || closing) return;
+            deviceStarted = true;
+            device.start();
+            inPrefill = false;
+
+            while (running) {
+                long cycleStart = System.nanoTime();
+                byte[] pcm;
+                int offset, length;
+                boolean queued = settings.mode() == Mode.BUFFERED;
+                if (queued) {
+                    pcm = awaitPcm(device, false);
+                    if (pcm == null) {
+                        if (closing || !running) break;
+                        pcm = silence; offset = 0; length = silence.length;
+                        ringUnderflows++;
+                    } else {
+                        offset = consumerOffsetBytes;
+                        length = ring.consumerBytes() - offset;
+                    }
+                } else {
+                    if (closing) break;
+                    renderAndEncode(directPcm, settings.writeFrames());
+                    pcm = directPcm; offset = 0; length = directPcm.length;
+                }
+                float fill = bufferFill(device);
+                minBufferFillPct = Math.min(minBufferFillPct, fill);
+                boolean low = fill <= 25;
+                if (low && !wasLow) lowWaterAlerts++;
+                wasLow = low;
+
+                boolean faded = closing;
+                if (faded) fadeOut(pcm, offset, length);
+                if (!writeFully(device, pcm, offset, length)) break;
+                if (queued && pcm != silence) {
+                    consumerOffsetBytes += length;
+                    releaseIfConsumed();
+                    minRingBlocks = Math.min(minRingBlocks, ring.size());
+                }
+                if (settings.timingEnabled()) cycleStats.record(System.nanoTime() - cycleStart, budgetNs(length / 4));
+                if (faded) {
+                    device.drain(); // Host close has a bounded timeout and closes the line to unblock this.
+                    break;
+                }
+            }
+        } catch (Throwable ex) {
+            if (!intentionalStop) fail(ex);
+        } finally {
+            inPrefill = false;
+            running = false;
+            LockSupport.unpark(producerThread);
         }
     }
 
-    private static short floatToPcm16(float s) {
-        if (!Float.isFinite(s)) return 0;
-        float c = Math.max(-1.0f, Math.min(1.0f, s));
-        return (short) Math.max(-32768, Math.min(32767, Math.round(c * 32767.0f)));
-    }
-
-    public boolean isInPrefill() {
-        return inPrefill;
-    }
-
-    public int getWriteFrames() {
-        return writeFrames;
-    }
-
-    public long getHardwareUnderrunCount() {
-        return hardwareUnderrunCount.get();
-    }
-
-    public float getMinBufferFillPercent() {
-        return running ? (minBufferFillPct > 100.0f ? 0.0f : minBufferFillPct) : 0.0f;
-    }
-
-    /**
-     * Returns current hardware audio buffer fill percentage in [0..100], or 0 when stopped.
-     */
-    public float getBufferFillPercent() {
-        SourceDataLine activeLine = this.line;
-        int total = this.openBufferBytes;
-        if (!running || activeLine == null || total <= 0) {
-            return 0.0f;
+    /** Empty-queue waiting is distinct from a missed output deadline needing inserted silence. */
+    private byte[] awaitPcm(SourceDataLine device, boolean startup) {
+        long t = System.nanoTime();
+        byte[] pcm;
+        while (running && (pcm = ring.consumerBuffer()) == null) {
+            if (closing) return null;
+            if (!startup && openBufferBytes - device.available() <= settings.writeFrames() * 4) {
+                if (settings.timingEnabled()) consumerWaitStats.record(System.nanoTime() - t, 0);
+                return null;
+            }
+            LockSupport.parkNanos(this, 100_000L);
         }
-        int used = Math.max(0, total - activeLine.available());
-        return Math.min(100.0f, (used * 100.0f) / total);
+        if (settings.timingEnabled()) consumerWaitStats.record(System.nanoTime() - t, 0);
+        return running ? ring.consumerBuffer() : null;
     }
 
-    /**
-     * Returns total hardware ring-buffer capacity in milliseconds.
-     */
-    public float getBufferCapacityMs() {
-        int total = this.openBufferBytes;
-        int sr = Math.max(1, player.getSampleRate());
-        if (total <= 0) {
-            return (float) targetBufferMs;
+    private void releaseIfConsumed() {
+        if (consumerOffsetBytes == ring.consumerBytes()) {
+            consumerOffsetBytes = 0;
+            ring.release();
+            LockSupport.unpark(producerThread);
         }
-        return (total / 4.0f) * 1000.0f / sr;
     }
 
-    @Override
-    public synchronized void close() {
-        intentionalStop = true;
-        SourceDataLine activeLine = this.line;
-        if (running && audioThread != null) {
-            // Request a clean ~8 ms fade-out block to eliminate audible stop click/pop
-            fadingOut = true;
-            try {
-                audioThread.join(45);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+    private boolean writeFully(SourceDataLine device, byte[] pcm, int offset, int bytes) {
+        long t = System.nanoTime(), lastProgress = t;
+        int sent = 0;
+        while (running && sent < bytes) {
+            if (!device.isOpen()) return false;
+            int n = device.write(pcm, offset + sent, bytes - sent);
+            if (n < 0 || n > bytes - sent || n % 4 != 0) throw new IllegalStateException("Invalid PCM write count: " + n);
+            if (n == 0) {
+                if (System.nanoTime() - lastProgress > 250_000_000L) throw new IllegalStateException("Audio device made no write progress");
+                LockSupport.parkNanos(this, 100_000L);
+            } else {
+                sent += n;
+                writtenFrames += n / 4;
+                lastProgress = System.nanoTime();
             }
         }
+        if (settings.timingEnabled()) writeStats.record(System.nanoTime() - t, 0);
+        return sent == bytes;
+    }
+
+    private void fadeOut(byte[] pcm, int offset, int bytes) {
+        int frames = bytes / 4;
+        int fade = Math.min(frames, Math.max(1, (int) (player.getSampleRate() * .008)));
+        for (int i = 0; i < frames; i++) {
+            int p = offset + i * 4;
+            short l = (short) ((pcm[p] & 255) | (pcm[p + 1] << 8));
+            short r = (short) ((pcm[p + 2] & 255) | (pcm[p + 3] << 8));
+            float gain = i < fade ? 1f - i / (float) Math.max(1, fade - 1) : 0;
+            encode(pcm, p, l / 32767f * gain, r / 32767f * gain);
+        }
+    }
+
+    private static void encode(byte[] target, int p, float left, float right) {
+        short l = pcm16(left), r = pcm16(right);
+        target[p] = (byte) l; target[p + 1] = (byte) (l >>> 8);
+        target[p + 2] = (byte) r; target[p + 3] = (byte) (r >>> 8);
+    }
+    private static short pcm16(float value) {
+        if (!Float.isFinite(value)) return 0;
+        return (short) Math.max(-32768, Math.min(32767, Math.round(Math.max(-1, Math.min(1, value)) * 32767f)));
+    }
+
+    private void fail(Throwable ex) {
+        failure = ex;
         running = false;
-        if (activeLine != null) {
-            activeLine.stop();
-            activeLine.flush();
+        LockSupport.unpark(producerThread);
+        LockSupport.unpark(outputThread);
+        SourceDataLine device = line;
+        if (device != null) device.close();
+    }
+    private float bufferFill(SourceDataLine device) {
+        return Math.max(0, Math.min(100, (openBufferBytes - device.available()) * 100f / Math.max(1, openBufferBytes)));
+    }
+
+    public Settings settings() { return settings; }
+    public boolean isRunning() { return running; }
+    public Throwable failure() { return failure; }
+    public boolean isInPrefill() { return inPrefill; }
+    public int getWriteFrames() { return settings.writeFrames(); }
+    /** Compatibility alias: this counts unexpected JavaSound STOP events, not portable hardware XRUNs. */
+    public long getHardwareUnderrunCount() { return getUnexpectedStopCount(); }
+    public long getUnexpectedStopCount() { return unexpectedStops.get(); }
+    public long getStartEventCount() { return startEvents.get(); }
+    public long getStopEventCount() { return stopEvents.get(); }
+    public long getRingUnderflowCount() { return ringUnderflows; }
+    public long getLowWaterAlertCount() { return lowWaterAlerts; }
+    public int getPrefillFrames() { return prefillFramesWritten; }
+    public long getWrittenFrames() { return writtenFrames; }
+    public int getRingFillBlocks() { return ring == null ? 0 : ring.size(); }
+    public int getMinRingFillBlocks() { return minRingBlocks; }
+    public float getMinBufferFillPercent() { return minBufferFillPct; }
+    public float getBufferFillPercent() {
+        SourceDataLine device = line;
+        return device != null && device.isOpen() ? bufferFill(device) : 0;
+    }
+    public float getBufferCapacityMs() {
+        return openBufferBytes > 0 ? openBufferBytes * 250f / player.getSampleRate() : (float) settings.hardwareBufferMs();
+    }
+    public float getRingLatencyMs() {
+        int frames = getRingFillBlocks() * settings.writeFrames() - consumerOffsetBytes / 4;
+        return Math.max(0, frames) * 1000f / player.getSampleRate();
+    }
+    /** Queued JavaSound + software PCM time; OS/mixer/DAC latency requires physical loopback measurement. */
+    public float getQueuedLatencyMs() {
+        return getRingLatencyMs() + getBufferCapacityMs() * getBufferFillPercent() / 100;
+    }
+    public TimingStats renderStats() { return renderStats; }
+    public TimingStats startupRenderStats() { return startupRenderStats; }
+    public TimingStats encodeStats() { return encodeStats; }
+    public TimingStats writeStats() { return writeStats; }
+    public TimingStats cycleStats() { return cycleStats; }
+    public TimingStats producerWaitStats() { return producerWaitStats; }
+    public TimingStats consumerWaitStats() { return consumerWaitStats; }
+
+    @Override public synchronized void close() {
+        intentionalStop = true;
+        closing = true;
+        LockSupport.unpark(producerThread);
+        LockSupport.unpark(outputThread);
+        join(outputThread, (long) getBufferCapacityMs() + 100L);
+        running = false;
+        SourceDataLine device = line;
+        if (device != null) {
+            device.stop();
+            device.flush();
+            device.close(); // Releases a blocked write/drain before joining either worker.
         }
-        if (audioThread != null) {
-            try {
-                audioThread.join(300);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-            audioThread = null;
+        LockSupport.unpark(producerThread);
+        LockSupport.unpark(outputThread);
+        join(outputThread, 1000);
+        join(producerThread, 1000);
+        if ((outputThread != null && outputThread.isAlive()) || (producerThread != null && producerThread.isAlive())) {
+            throw new IllegalStateException("Audio worker did not terminate; renderer ownership cannot be transferred");
         }
-        if (activeLine != null) {
-            activeLine.removeLineListener(lineListener);
-            activeLine.close();
-            this.line = null;
+        if (device != null) device.removeLineListener(listener);
+        line = null;
+    }
+    private static void join(Thread thread, long timeoutMs) {
+        if (thread == null || thread == Thread.currentThread()) return;
+        boolean interrupted = false;
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (thread.isAlive()) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) break;
+            try { thread.join(Math.max(1, remaining / 1_000_000L)); }
+            catch (InterruptedException ex) { interrupted = true; }
         }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 }
