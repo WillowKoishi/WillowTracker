@@ -126,9 +126,27 @@ public final class MultiStageEnvelope {
         return level;
     }
 
+    /**
+     * Advances envelope state by {@code frames} in O(1) closed form (used for fast deterministic seek replay).
+     */
     public void advanceSilent(long frames) {
-        for (long i = 0; i < frames && stage != STAGE_IDLE && stage != STAGE_HOLD; i++) {
-            nextSample();
+        long rem = frames;
+        while (rem > 0L && stage != STAGE_IDLE && stage != STAGE_HOLD) {
+            int step = (int) Math.min(rem, Math.max(1, samplesRemaining));
+            if (currentExp) {
+                level = (float) (targetLevel + (level - targetLevel) * Math.pow(expCoeff, step));
+            } else {
+                level += linearStep * step;
+            }
+            samplesRemaining -= step;
+            rem -= step;
+            if (samplesRemaining <= 0
+                    || (currentExp && Math.abs(level - targetLevel) <= EPSILON)
+                    || (!currentExp && ((linearStep >= 0.0f && level >= targetLevel)
+                    || (linearStep < 0.0f && level <= targetLevel)))) {
+                level = targetLevel;
+                advanceAfterStageCompletion();
+            }
         }
     }
 

@@ -1,7 +1,13 @@
 package willow.music.tracker.api;
 
 /**
- * Interactive bus mixing control interface (safe to call from host/game thread).
+ * Interactive bus mixing control interface (lock-free SPSC producer side).
+ *
+ * <p><b>Threading contract:</b> Control methods ({@link #setBusGain}) are backed by a lock-free
+ * Single-Producer Single-Consumer (SPSC) ring buffer. They must be invoked from a single host
+ * control thread (or externally serialized by the host if multiple threads issue commands).
+ * Host bus gains combine multiplicatively with any cross-pattern {@code BUS_GAIN} automation,
+ * guaranteeing strict {@code 0.0f} silence whenever the host mutes a bus.
  */
 public interface BusControl {
 

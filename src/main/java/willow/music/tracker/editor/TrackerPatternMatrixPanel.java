@@ -1,0 +1,683 @@
+package willow.music.tracker.editor;
+
+import willow.music.tracker.core.instrument.InstrumentDef;
+import willow.music.tracker.core.sequencer.ArrangementEntry;
+import willow.music.tracker.core.sequencer.Pattern;
+import willow.music.tracker.core.sequencer.TrackDef;
+
+import javax.swing.JPanel;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * 1990s Classic Tracker (FastTracker II / Impulse Tracker) vertical 64-row multi-channel Pattern Matrix.
+ *
+ * <p>Features centered scroll-lock playhead during playback, beat/bar phosphor row highlighting,
+ * color-coded {@code NOTE INST VOL} cells with chord indicators, clickable channel headers (bus mute),
+ * and authentic QWERTY piano-keyboard note entry (Z-M lower octave, Q-U upper octave).
+ */
+public final class TrackerPatternMatrixPanel extends JPanel {
+
+    public static final int ROWS_PER_ORDER = 64; // 4 bars x 16 sixteenth-notes
+    private static final int HEADER_H = 34;
+    private static final int ROW_NUM_W = 46;
+    private static final int COL_W = 122;
+    private static final int ROW_H = 19;
+
+    private static final String[] NOTE_NAMES = {
+            "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"
+    };
+
+    private static final Map<Integer, Integer> QWERTY_PIANO = Map.ofEntries(
+            // Lower octave: Z S X D C V G B H N J M (C..B)
+            Map.entry(KeyEvent.VK_Z, 0),
+            Map.entry(KeyEvent.VK_S, 1),
+            Map.entry(KeyEvent.VK_X, 2),
+            Map.entry(KeyEvent.VK_D, 3),
+            Map.entry(KeyEvent.VK_C, 4),
+            Map.entry(KeyEvent.VK_V, 5),
+            Map.entry(KeyEvent.VK_G, 6),
+            Map.entry(KeyEvent.VK_B, 7),
+            Map.entry(KeyEvent.VK_H, 8),
+            Map.entry(KeyEvent.VK_N, 9),
+            Map.entry(KeyEvent.VK_J, 10),
+            Map.entry(KeyEvent.VK_M, 11),
+            // Upper octave: Q 2 W 3 E R 5 T 6 Y 7 U I (C+12..C+24)
+            Map.entry(KeyEvent.VK_Q, 12),
+            Map.entry(KeyEvent.VK_2, 13),
+            Map.entry(KeyEvent.VK_W, 14),
+            Map.entry(KeyEvent.VK_3, 15),
+            Map.entry(KeyEvent.VK_E, 16),
+            Map.entry(KeyEvent.VK_R, 17),
+            Map.entry(KeyEvent.VK_5, 18),
+            Map.entry(KeyEvent.VK_T, 19),
+            Map.entry(KeyEvent.VK_6, 20),
+            Map.entry(KeyEvent.VK_Y, 21),
+            Map.entry(KeyEvent.VK_7, 22),
+            Map.entry(KeyEvent.VK_U, 23),
+            Map.entry(KeyEvent.VK_I, 24)
+    );
+
+    private static final class CellData {
+        final List<Integer> midiNotes = new ArrayList<>(4);
+        int velocity = 0;
+        boolean hasNoteOff = false;
+        String activePatternId = null;
+        long patternLocalTick = 0L;
+    }
+
+    private final EditorProjectModel model;
+    private int currentOrder = 0;
+    private int cursorRow = 0;
+    private int cursorChannel = 0;
+    private int editOctave = 4;
+    private int editStep = 1;
+    private boolean editMode = true;
+    private int scrollX = 0;
+
+    private CellData[][] gridCache = new CellData[0][0];
+    private int cachedOrder = -1;
+    private int cachedTrackCount = -1;
+    private boolean cacheDirty = true;
+
+    private Consumer<String> statusListener;
+    private Runnable selectionListener;
+
+    public TrackerPatternMatrixPanel(EditorProjectModel model) {
+        this.model = model;
+        setBackground(RetroTrackerStyle.BG_CRT);
+        setFocusable(true);
+        setBorder(RetroTrackerStyle.sunkenBevel());
+        setPreferredSize(new Dimension(1260, 480));
+
+        model.addListener(() -> {
+            cacheDirty = true;
+            repaint();
+            fireStatusUpdate();
+        });
+
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+                int mx = e.getX();
+                int my = e.getY();
+                int trackCount = model.tracks().size();
+                if (trackCount == 0) return;
+
+                int ch = (mx - ROW_NUM_W + scrollX) / COL_W;
+                if (ch < 0 || ch >= trackCount) return;
+
+                // Click channel header -> toggle bus mute (right-click solo)
+                if (my < HEADER_H) {
+                    TrackDef tr = model.tracks().get(ch);
+                    int busIdx = findBusIndex(tr.busName());
+                    if (busIdx >= 0) {
+                        if (e.getButton() == MouseEvent.BUTTON3) {
+                            model.setBusSoloed(busIdx, !model.isBusSoloed(busIdx), 500.0f);
+                        } else {
+                            model.setBusMuted(busIdx, !model.isBusMuted(busIdx), 500.0f);
+                        }
+                        repaint();
+                        if (selectionListener != null) selectionListener.run();
+                    }
+                    return;
+                }
+
+                // Click grid row -> move cursor to exact row & channel
+                int centerRow = getDisplayCenterRow();
+                int centerY = HEADER_H + (getHeight() - HEADER_H) / 2;
+                int rowOffset = Math.round((my - centerY) / (float) ROW_H);
+                int targetRow = Math.max(0, Math.min(ROWS_PER_ORDER - 1, centerRow + rowOffset));
+
+                cursorChannel = ch;
+                cursorRow = targetRow;
+                if (model.isPlaybackRunning()) {
+                    long stepTicks = Math.max(1L, model.ppq() / 4L);
+                    long targetTick = (currentOrder * (long) ROWS_PER_ORDER + cursorRow) * stepTicks;
+                    model.seekToTick(targetTick);
+                }
+                repaint();
+                fireStatusUpdate();
+                if (selectionListener != null) selectionListener.run();
+            }
+
+            @Override
+            public void mouseWheelMoved(MouseWheelEvent e) {
+                if (e.isShiftDown()) {
+                    int maxScrollX = Math.max(0, model.tracks().size() * COL_W - (getWidth() - ROW_NUM_W - 8));
+                    scrollX = Math.max(0, Math.min(maxScrollX, scrollX + e.getWheelRotation() * 48));
+                } else {
+                    int nextRow = cursorRow + e.getWheelRotation() * 2;
+                    moveCursorVertical(nextRow - cursorRow);
+                }
+                repaint();
+            }
+        };
+        addMouseListener(mouse);
+        addMouseWheelListener(mouse);
+
+        addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                handleKeyPressed(e);
+            }
+        });
+    }
+
+    public void setStatusListener(Consumer<String> listener) {
+        this.statusListener = listener;
+        fireStatusUpdate();
+    }
+
+    public void setSelectionListener(Runnable listener) {
+        this.selectionListener = listener;
+    }
+
+    public int currentOrder() { return currentOrder; }
+    public int cursorRow() { return cursorRow; }
+    public int cursorChannel() { return cursorChannel; }
+    public int editOctave() { return editOctave; }
+    public int editStep() { return editStep; }
+    public boolean isEditMode() { return editMode; }
+
+    public int totalOrders() {
+        long barTicks = model.ppq() * 4L;
+        long orderTicks = barTicks * 4L;
+        return Math.max(1, (int) ((model.lengthTicks() + orderTicks - 1L) / orderTicks));
+    }
+
+    public void setCurrentOrder(int order, boolean seekIfPlaying) {
+        int clamped = Math.max(0, Math.min(totalOrders() - 1, order));
+        this.currentOrder = clamped;
+        this.cursorRow = 0;
+        this.cacheDirty = true;
+        if (seekIfPlaying) {
+            long orderTicks = model.ppq() * 16L;
+            model.seekToTick(clamped * orderTicks);
+        }
+        repaint();
+        fireStatusUpdate();
+        if (selectionListener != null) selectionListener.run();
+    }
+
+    public void setCursorChannel(int ch) {
+        if (ch >= 0 && ch < model.tracks().size()) {
+            this.cursorChannel = ch;
+            ensureChannelVisible(ch);
+            repaint();
+            fireStatusUpdate();
+        }
+    }
+
+    public void setEditOctave(int oct) {
+        this.editOctave = Math.max(1, Math.min(7, oct));
+        fireStatusUpdate();
+    }
+
+    public void setEditStep(int step) {
+        this.editStep = Math.max(0, Math.min(8, step));
+        fireStatusUpdate();
+    }
+
+    public void setEditMode(boolean enabled) {
+        this.editMode = enabled;
+        repaint();
+        fireStatusUpdate();
+    }
+
+    public void invalidateCache() {
+        this.cacheDirty = true;
+        repaint();
+    }
+
+    /**
+     * Synchronizes view order & active row when real-time playback advances across the song.
+     */
+    public void syncPlayheadFromModel() {
+        if (!model.isPlaybackRunning()) return;
+        long stepTicks = Math.max(1L, model.ppq() / 4L);
+        long globalRow = model.currentTick() / stepTicks;
+        int playOrder = (int) Math.min(totalOrders() - 1, Math.max(0L, globalRow / ROWS_PER_ORDER));
+        int playRow = (int) (globalRow % ROWS_PER_ORDER);
+        if (playOrder != currentOrder) {
+            currentOrder = playOrder;
+            cacheDirty = true;
+            if (selectionListener != null) selectionListener.run();
+        }
+        cursorRow = playRow;
+        repaint();
+    }
+
+    private int getDisplayCenterRow() {
+        return cursorRow;
+    }
+
+    private void handleKeyPressed(KeyEvent e) {
+        int code = e.getKeyCode();
+        int trackCount = model.tracks().size();
+        if (trackCount == 0) return;
+
+        switch (code) {
+            case KeyEvent.VK_UP -> { moveCursorVertical(-1); e.consume(); return; }
+            case KeyEvent.VK_DOWN -> { moveCursorVertical(1); e.consume(); return; }
+            case KeyEvent.VK_PAGE_UP -> { moveCursorVertical(-16); e.consume(); return; }
+            case KeyEvent.VK_PAGE_DOWN -> { moveCursorVertical(16); e.consume(); return; }
+            case KeyEvent.VK_HOME -> { cursorRow = 0; repaint(); fireStatusUpdate(); e.consume(); return; }
+            case KeyEvent.VK_END -> { cursorRow = ROWS_PER_ORDER - 1; repaint(); fireStatusUpdate(); e.consume(); return; }
+            case KeyEvent.VK_LEFT -> {
+                cursorChannel = (cursorChannel - 1 + trackCount) % trackCount;
+                ensureChannelVisible(cursorChannel);
+                repaint(); fireStatusUpdate();
+                if (selectionListener != null) selectionListener.run();
+                e.consume(); return;
+            }
+            case KeyEvent.VK_RIGHT, KeyEvent.VK_TAB -> {
+                int dir = (code == KeyEvent.VK_TAB && e.isShiftDown()) ? -1 : 1;
+                cursorChannel = (cursorChannel + dir + trackCount) % trackCount;
+                ensureChannelVisible(cursorChannel);
+                repaint(); fireStatusUpdate();
+                if (selectionListener != null) selectionListener.run();
+                e.consume(); return;
+            }
+            case KeyEvent.VK_OPEN_BRACKET -> {
+                setEditOctave(editOctave - 1);
+                if (selectionListener != null) selectionListener.run();
+                e.consume(); return;
+            }
+            case KeyEvent.VK_CLOSE_BRACKET -> {
+                setEditOctave(editOctave + 1);
+                if (selectionListener != null) selectionListener.run();
+                e.consume(); return;
+            }
+            case KeyEvent.VK_DELETE, KeyEvent.VK_BACK_SPACE -> {
+                if (editMode) {
+                    clearNoteAtCursor();
+                    moveCursorVertical(editStep);
+                }
+                e.consume(); return;
+            }
+            default -> {
+                // Check QWERTY tracker piano key mapping
+                Integer semi = QWERTY_PIANO.get(code);
+                if (semi != null && !e.isControlDown() && !e.isMetaDown() && !e.isAltDown()) {
+                    int midi = Math.max(12, Math.min(108, (editOctave + 1) * 12 + semi));
+                    TrackDef tr = model.tracks().get(cursorChannel);
+                    InstrumentDef inst = model.instruments().get(tr.instrumentId());
+                    model.auditionNotes(inst, new int[]{midi}, 0.28);
+                    if (editMode && !model.isPlaybackRunning()) {
+                        writeNoteAtCursor(midi, 0.85f);
+                        moveCursorVertical(editStep);
+                    }
+                    e.consume();
+                }
+            }
+        }
+    }
+
+    private void moveCursorVertical(int delta) {
+        int next = cursorRow + delta;
+        if (next < 0) {
+            if (currentOrder > 0) {
+                currentOrder--;
+                cursorRow = ROWS_PER_ORDER + next;
+                cacheDirty = true;
+                if (selectionListener != null) selectionListener.run();
+            } else {
+                cursorRow = 0;
+            }
+        } else if (next >= ROWS_PER_ORDER) {
+            if (currentOrder < totalOrders() - 1) {
+                currentOrder++;
+                cursorRow = next - ROWS_PER_ORDER;
+                cacheDirty = true;
+                if (selectionListener != null) selectionListener.run();
+            } else {
+                cursorRow = ROWS_PER_ORDER - 1;
+            }
+        } else {
+            cursorRow = next;
+        }
+        repaint();
+        fireStatusUpdate();
+    }
+
+    private void ensureChannelVisible(int ch) {
+        int colLeft = ch * COL_W;
+        int colRight = colLeft + COL_W;
+        int viewW = Math.max(COL_W, getWidth() - ROW_NUM_W);
+        if (colLeft < scrollX) {
+            scrollX = colLeft;
+        } else if (colRight > scrollX + viewW) {
+            scrollX = colRight - viewW;
+        }
+    }
+
+    private void writeNoteAtCursor(int midiNote, float velocity) {
+        rebuildCacheIfNeeded();
+        if (cursorChannel >= gridCache.length || cursorRow >= ROWS_PER_ORDER) return;
+        CellData cell = gridCache[cursorChannel][cursorRow];
+        long stepTicks = Math.max(1L, model.ppq() / 4L);
+
+        String patId = cell.activePatternId;
+        long localTick = cell.patternLocalTick;
+        if (patId == null) {
+            // Create and place a fresh 4-bar pattern on this track for this order!
+            long orderTicks = ROWS_PER_ORDER * stepTicks;
+            patId = model.createNewPattern(orderTicks);
+            model.addArrangementEntry(cursorChannel, patId, currentOrder * orderTicks, 1);
+            localTick = cursorRow * stepTicks;
+        }
+        Pattern pat = model.patterns().get(patId);
+        if (pat == null) return;
+
+        List<EditorProjectModel.EditableNote> notes = new ArrayList<>(model.extractNotes(patId));
+        long targetTick = localTick;
+        notes.removeIf(n -> Math.abs(n.startTick() - targetTick) < stepTicks / 2);
+        long dur = Math.min(stepTicks * 2L, pat.lengthTicks() - targetTick);
+        notes.add(new EditorProjectModel.EditableNote(targetTick, Math.max(60L, dur), midiNote, velocity));
+        model.updatePatternNotes(patId, pat.lengthTicks(), notes);
+        cacheDirty = true;
+        repaint();
+        fireStatusUpdate();
+    }
+
+    private void clearNoteAtCursor() {
+        rebuildCacheIfNeeded();
+        if (cursorChannel >= gridCache.length || cursorRow >= ROWS_PER_ORDER) return;
+        CellData cell = gridCache[cursorChannel][cursorRow];
+        if (cell.activePatternId == null) return;
+        Pattern pat = model.patterns().get(cell.activePatternId);
+        if (pat == null) return;
+
+        long stepTicks = Math.max(1L, model.ppq() / 4L);
+        long targetTick = cell.patternLocalTick;
+        List<EditorProjectModel.EditableNote> notes = new ArrayList<>(model.extractNotes(cell.activePatternId));
+        boolean removed = notes.removeIf(n -> Math.abs(n.startTick() - targetTick) < stepTicks / 2);
+        if (removed) {
+            model.updatePatternNotes(cell.activePatternId, pat.lengthTicks(), notes);
+            cacheDirty = true;
+            repaint();
+            fireStatusUpdate();
+        }
+    }
+
+    private void rebuildCacheIfNeeded() {
+        int trackCount = model.tracks().size();
+        if (!cacheDirty && cachedOrder == currentOrder && cachedTrackCount == trackCount) {
+            return;
+        }
+        cachedOrder = currentOrder;
+        cachedTrackCount = trackCount;
+        cacheDirty = false;
+
+        gridCache = new CellData[trackCount][ROWS_PER_ORDER];
+        for (int c = 0; c < trackCount; c++) {
+            for (int r = 0; r < ROWS_PER_ORDER; r++) {
+                gridCache[c][r] = new CellData();
+            }
+        }
+
+        long stepTicks = Math.max(1L, model.ppq() / 4L);
+        long orderStartTick = currentOrder * (long) ROWS_PER_ORDER * stepTicks;
+        long orderEndTick = orderStartTick + ROWS_PER_ORDER * stepTicks;
+
+        for (ArrangementEntry entry : model.arrangement()) {
+            int ch = entry.trackIndex();
+            if (ch < 0 || ch >= trackCount) continue;
+            Pattern pat = model.patterns().get(entry.patternId());
+            if (pat == null || pat.lengthTicks() <= 0) continue;
+
+            long entryStart = entry.startTick();
+            long entryEnd = entryStart + pat.lengthTicks() * entry.repeatCount();
+            if (entryEnd <= orderStartTick || entryStart >= orderEndTick) continue;
+
+            // Mark pattern ownership for cells in this order
+            for (int r = 0; r < ROWS_PER_ORDER; r++) {
+                long rowTick = orderStartTick + r * stepTicks;
+                if (rowTick >= entryStart && rowTick < entryEnd) {
+                    gridCache[ch][r].activePatternId = entry.patternId();
+                    gridCache[ch][r].patternLocalTick = (rowTick - entryStart) % pat.lengthTicks();
+                }
+            }
+
+            List<EditorProjectModel.EditableNote> notes = model.extractNotes(entry.patternId());
+            for (int rep = 0; rep < entry.repeatCount(); rep++) {
+                long repBase = entryStart + rep * pat.lengthTicks();
+                if (repBase + pat.lengthTicks() <= orderStartTick || repBase >= orderEndTick) continue;
+                for (EditorProjectModel.EditableNote n : notes) {
+                    long absStart = repBase + n.startTick();
+                    if (absStart >= orderStartTick && absStart < orderEndTick) {
+                        int r = (int) Math.round((absStart - orderStartTick) / (double) stepTicks);
+                        if (r >= 0 && r < ROWS_PER_ORDER) {
+                            CellData cell = gridCache[ch][r];
+                            cell.midiNotes.add(n.midiNote());
+                            cell.velocity = Math.max(cell.velocity, Math.round(n.velocity() * 99.0f));
+                        }
+                    }
+                    long absEnd = absStart + n.durationTicks();
+                    if (absEnd >= orderStartTick && absEnd < orderEndTick && n.durationTicks() >= stepTicks * 2) {
+                        int rEnd = (int) Math.round((absEnd - orderStartTick) / (double) stepTicks);
+                        if (rEnd >= 0 && rEnd < ROWS_PER_ORDER && gridCache[ch][rEnd].midiNotes.isEmpty()) {
+                            gridCache[ch][rEnd].hasNoteOff = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        rebuildCacheIfNeeded();
+
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        int w = getWidth();
+        int h = getHeight();
+        List<TrackDef> tracks = model.tracks();
+        int trackCount = tracks.size();
+
+        // CRT background
+        g2.setColor(RetroTrackerStyle.BG_CRT);
+        g2.fillRect(0, 0, w, h);
+
+        int centerRow = getDisplayCenterRow();
+        int centerY = HEADER_H + (h - HEADER_H) / 2;
+
+        // 1. Paint visible rows (classic centered scroll-lock matrix!)
+        g2.setFont(RetroTrackerStyle.FONT_MONO);
+        FontMetrics fm = g2.getFontMetrics();
+        int textYOff = (ROW_H + fm.getAscent() - fm.getDescent()) / 2;
+
+        for (int r = 0; r < ROWS_PER_ORDER; r++) {
+            int y = centerY + (r - centerRow) * ROW_H - ROW_H / 2;
+            if (y + ROW_H < HEADER_H || y > h) continue;
+
+            boolean isCursorRow = (r == cursorRow);
+            if (isCursorRow) {
+                g2.setColor(model.isPlaybackRunning()
+                        ? RetroTrackerStyle.BG_PLAYHEAD
+                        : (editMode ? new Color(56, 30, 42) : RetroTrackerStyle.BG_PLAYHEAD));
+            } else if (r % 16 == 0) {
+                g2.setColor(RetroTrackerStyle.BG_ROW_BAR);
+            } else if (r % 4 == 0) {
+                g2.setColor(RetroTrackerStyle.BG_ROW_BEAT);
+            } else {
+                g2.setColor(RetroTrackerStyle.BG_CRT);
+            }
+            g2.fillRect(0, y, w, ROW_H);
+
+            // Center playhead bright phosphor scanlines
+            if (isCursorRow) {
+                g2.setColor(model.isPlaybackRunning() ? RetroTrackerStyle.COL_NOTE : (editMode ? RetroTrackerStyle.COL_ACCENT_RED : RetroTrackerStyle.COL_INST));
+                g2.drawLine(0, y, w, y);
+                g2.drawLine(0, y + ROW_H - 1, w, y + ROW_H - 1);
+            }
+
+            // Row number (hex 00..3F — iconic 90s Tracker style!)
+            g2.setColor(r % 16 == 0 ? RetroTrackerStyle.COL_ROW_BAR : RetroTrackerStyle.COL_ROW_NUM);
+            g2.drawString(String.format("%02X", r), 12, y + textYOff);
+
+            // Channel cells
+            for (int ch = 0; ch < trackCount; ch++) {
+                int x = ROW_NUM_W + ch * COL_W - scrollX;
+                if (x + COL_W < ROW_NUM_W || x > w) continue;
+
+                // Active cell highlight box
+                if (isCursorRow && ch == cursorChannel) {
+                    g2.setColor(editMode && !model.isPlaybackRunning()
+                            ? RetroTrackerStyle.BG_CURSOR_REC
+                            : RetroTrackerStyle.BG_CURSOR_NAV);
+                    g2.fillRect(x + 1, y + 1, COL_W - 2, ROW_H - 2);
+                }
+
+                // Dim muted bus channels visually
+                int busIdx = findBusIndex(tracks.get(ch).busName());
+                boolean muted = busIdx >= 0 && model.isBusMuted(busIdx);
+
+                CellData cell = gridCache[ch][r];
+                if (!cell.midiNotes.isEmpty()) {
+                    // Show highest note cleanly (plus +N suffix if chord!)
+                    int topMidi = cell.midiNotes.get(cell.midiNotes.size() - 1);
+                    String noteStr = formatMidiNote(topMidi);
+                    String extra = cell.midiNotes.size() > 1 ? ("+" + (cell.midiNotes.size() - 1)) : "  ";
+                    String instStr = String.format("%02X", ch + 1);
+                    String volStr = String.format("%02d", Math.min(99, cell.velocity));
+
+                    g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.COL_NOTE);
+                    g2.drawString(noteStr, x + 7, y + textYOff);
+                    if (cell.midiNotes.size() > 1) {
+                        g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.COL_ROW_BAR);
+                        g2.drawString(extra, x + 35, y + textYOff);
+                    }
+                    g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.COL_INST);
+                    g2.drawString(instStr, x + 60, y + textYOff);
+                    g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.COL_VOL);
+                    g2.drawString(volStr, x + 88, y + textYOff);
+                } else if (cell.hasNoteOff) {
+                    g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.COL_NOTE_OFF);
+                    g2.drawString("===", x + 7, y + textYOff);
+                    g2.setColor(RetroTrackerStyle.TEXT_EMPTY);
+                    g2.drawString("..  ..", x + 60, y + textYOff);
+                } else {
+                    g2.setColor(RetroTrackerStyle.TEXT_EMPTY);
+                    g2.drawString("...   ..  ..", x + 7, y + textYOff);
+                }
+
+                // Vertical channel divider
+                g2.setColor(RetroTrackerStyle.GRID_LINE);
+                g2.drawLine(x, HEADER_H, x, h);
+            }
+        }
+
+        // 2. Paint Channel Header Bar
+        g2.setColor(RetroTrackerStyle.BG_PANEL);
+        g2.fillRect(0, 0, w, HEADER_H);
+        g2.setColor(RetroTrackerStyle.BEVEL_LIGHT);
+        g2.drawLine(0, 0, w, 0);
+        g2.setColor(RetroTrackerStyle.BEVEL_DARK);
+        g2.drawLine(0, HEADER_H - 1, w, HEADER_H - 1);
+
+        g2.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        g2.setColor(RetroTrackerStyle.COL_ROW_BAR);
+        g2.drawString("行号", 10, 21);
+
+        for (int ch = 0; ch < trackCount; ch++) {
+            int x = ROW_NUM_W + ch * COL_W - scrollX;
+            if (x + COL_W < ROW_NUM_W || x > w) continue;
+
+            TrackDef tr = tracks.get(ch);
+            Color busCol = RetroTrackerStyle.busColor(tr.busName());
+            int busIdx = findBusIndex(tr.busName());
+            boolean muted = busIdx >= 0 && model.isBusMuted(busIdx);
+
+            // Top bus accent strip
+            g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : busCol);
+            g2.fillRect(x + 2, 2, COL_W - 4, 4);
+
+            // Beveled channel header cell
+            g2.setColor(ch == cursorChannel ? new Color(48, 64, 96) : RetroTrackerStyle.BG_PANEL);
+            g2.fillRect(x + 1, 6, COL_W - 2, HEADER_H - 7);
+            g2.setColor(RetroTrackerStyle.BEVEL_DARK);
+            g2.drawLine(x, 0, x, HEADER_H);
+
+            g2.setFont(RetroTrackerStyle.FONT_UI_BOLD);
+            g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.TEXT_BRIGHT);
+            String title = String.format("%02d %s", ch + 1, shortName(tr.name(), 7));
+            g2.drawString(title, x + 6, 20);
+
+            g2.setFont(RetroTrackerStyle.FONT_MONO_SM);
+            g2.setColor(muted ? RetroTrackerStyle.COL_ACCENT_RED : RetroTrackerStyle.TEXT_DIM);
+            g2.drawString(muted ? "[已静音]" : "音高  器  力", x + 6, 31);
+        }
+
+        g2.dispose();
+    }
+
+    private void fireStatusUpdate() {
+        if (statusListener == null || model.tracks().isEmpty()) return;
+        rebuildCacheIfNeeded();
+        int ch = Math.min(cursorChannel, model.tracks().size() - 1);
+        TrackDef tr = model.tracks().get(ch);
+        int globalBar = currentOrder * 4 + (cursorRow / 16) + 1;
+        int beat = (cursorRow % 16) / 4 + 1;
+        int sub = (cursorRow % 4) + 1;
+
+        StringBuilder noteDesc = new StringBuilder("空行");
+        if (ch < gridCache.length && cursorRow < ROWS_PER_ORDER) {
+            CellData c = gridCache[ch][cursorRow];
+            if (!c.midiNotes.isEmpty()) {
+                noteDesc.setLength(0);
+                for (int i = 0; i < c.midiNotes.size(); i++) {
+                    if (i > 0) noteDesc.append(' ');
+                    noteDesc.append(formatMidiNote(c.midiNotes.get(i)));
+                }
+                noteDesc.append(" (力度 ").append(c.velocity).append("%)");
+            } else if (c.hasNoteOff) {
+                noteDesc.setLength(0);
+                noteDesc.append("=== 止音");
+            }
+        }
+
+        String msg = String.format(
+                "序列 %02X | 小节 %03d:%d.%d | 通道 %02d %s [%s] | 当前格: %s | 八度:%d 步进:%d | %s",
+                currentOrder, globalBar, beat, sub, ch + 1, tr.name(),
+                RetroTrackerStyle.busNameZh(tr.busName()), noteDesc, editOctave, editStep,
+                editMode ? "● 录入开启 (Z-M / Q-U 弹奏写入)" : "仅浏览模式");
+        statusListener.accept(msg);
+    }
+
+    private int findBusIndex(String busName) {
+        var buses = model.buses();
+        for (int i = 0; i < buses.size(); i++) {
+            if (buses.get(i).name().equals(busName)) return i;
+        }
+        return -1;
+    }
+
+    public static String formatMidiNote(int midi) {
+        int m = Math.max(0, Math.min(127, midi));
+        return NOTE_NAMES[m % 12] + ((m / 12) - 1);
+    }
+
+    private static String shortName(String s, int maxChars) {
+        if (s == null) return "";
+        return s.length() <= maxChars ? s : s.substring(0, maxChars);
+    }
+}

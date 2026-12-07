@@ -25,43 +25,51 @@ public final class ProceduralPercussion {
     }
 
     /**
-     * 4.1 Kick (v2) — Deep, pillowy French House analog kick: smooth pitch sweep 122 -> 46 Hz (38 ms),
-     * warm 215 ms body decay, and gentle low-passed beater thump without harsh modern click.
+     * 4.1 Kick (v4) — Deep, pillowy French House analog kick matched to reference 53 Hz peak:
+     * fast smooth pitch drop 124 -> 51.5 Hz (24 ms) so the long 275 ms sub tail owns 20-60 Hz (~35%),
+     * paired with a warm 84 Hz chest body transient for crisp 60-120 Hz punch.
      */
     public static InstrumentDef kick(int sampleRate, long seed) {
-        int frames = (int) Math.ceil(sampleRate * 0.45);
+        int frames = (int) Math.ceil(sampleRate * 0.50);
         float[] pcm = new float[frames];
-        double freq = 122.0;
-        double targetFreq = 46.0;
-        double pitchCoeff = Math.exp(-5.0 / (sampleRate * 0.038));
-        double ampCoeff = Math.exp(-5.0 / (sampleRate * 0.215));
-        double clickCoeff = Math.exp(-5.0 / (sampleRate * 0.006));
+        double freq = 124.0;
+        double targetFreq = 51.5;
+        double pitchCoeff = Math.exp(-5.0 / (sampleRate * 0.024));
+        double ampCoeff = Math.exp(-5.0 / (sampleRate * 0.275));
+        double punchCoeff = Math.exp(-5.0 / (sampleRate * 0.055));
+        double clickCoeff = Math.exp(-5.0 / (sampleRate * 0.005));
         double phase = 0.0;
+        double punchPhase = 0.0;
         double amp = 1.0;
+        double punchAmp = 1.0;
         double clickEnv = 1.0;
         DeterministicRng rng = new DeterministicRng(seed ^ 0x4B49434BL);
         TptSvfFilter beaterLpf = new TptSvfFilter();
 
         for (int i = 0; i < frames; i++) {
             double body = Math.sin(phase * Oscillators.TWO_PI) * amp;
+            double chestPunch = Math.sin(punchPhase * Oscillators.TWO_PI) * punchAmp * 0.20;
             float softThump = beaterLpf.processSample(
-                    rng.nextBipolarFloat(), TptSvfFilter.Mode.LPF12, 900.0, 0.707, sampleRate);
-            double transientClick = softThump * 0.14 * clickEnv;
-            double s = Math.tanh((body + transientClick) * 1.30) * 0.94;
+                    rng.nextBipolarFloat(), TptSvfFilter.Mode.LPF12, 760.0, 0.707, sampleRate);
+            double transientClick = softThump * 0.11 * clickEnv;
+            double s = Math.tanh((body + chestPunch + transientClick) * 1.24) * 0.96;
             pcm[i] = ParamValidation.sanitizeSample((float) s);
 
             phase += freq / sampleRate;
             if (phase >= 1.0) phase -= Math.floor(phase);
+            punchPhase += 84.0 / sampleRate;
+            if (punchPhase >= 1.0) punchPhase -= 1.0;
             freq = targetFreq + (freq - targetFreq) * pitchCoeff;
             amp *= ampCoeff;
+            punchAmp *= punchCoeff;
             clickEnv *= clickCoeff;
         }
         applyMicroFadeOut(pcm, Math.min(64, frames));
         SampleData data = SampleData.mono("vq_kick_pcm", pcm, sampleRate, 36);
         return InstrumentDef.builder("vq_kick")
                 .name("复古底鼓 (French House Kick)")
-                .samplerPatch(SamplerPatchDef.oneShot(data, AdsrParams.of(0.0f, 430.0f, 1.0f, 20.0f)))
-                .gain(1.05f)
+                .samplerPatch(SamplerPatchDef.oneShot(data, AdsrParams.of(0.0f, 470.0f, 1.0f, 20.0f)))
+                .gain(1.16f)
                 .voiceMode(VoiceMode.MONO)
                 .build();
     }

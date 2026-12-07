@@ -199,6 +199,13 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         return config;
     }
 
+    /**
+     * Returns the number of host commands dropped due to SPSC command queue overflow (0 in normal operation).
+     */
+    public long getDroppedCommandCount() {
+        return commandQueue.droppedCount();
+    }
+
     @Override
     public void render(float[] left, float[] right, int offset, int frames) {
         if (left == null || right == null) {
@@ -434,25 +441,43 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                     trackCutoffOverrideHz[idx] += automationSmoothAlpha * (target - trackCutoffOverrideHz[idx]);
                 }
             } else if (automation.targetType(lane) == AutomationCurve.TargetType.BUS_GAIN) {
-                mixer.busAt(idx).setTargetGain(target, snapImmediate ? 0.0f : 6.0f);
+                mixer.busAt(idx).setAutomationGain(target, snapImmediate ? 0.0f : 6.0f);
             }
         }
     }
 
     /**
-     * Deterministic checkpoint replay seek (ADR-003): rebuilds held notes spanning {@code targetTick}
-     * without allocating heap objects or synthesizing skipped samples.
+     * Deterministic O(1)-checkpoint + bounded-delta replay seek (ADR-003):
+     * resets voice & DSP state, restores the nearest precomputed sparse checkpoint in O(1),
+     * replays at most {@link CompiledTimeline#CHECKPOINT_EVENT_STRIDE} delta events without heap allocation,
+     * fast-forwards held voice envelopes/oscillators, and snaps all automation lanes to {@code targetTick}.
      */
     private void performSeekToTick(long targetTick) {
         voicePool.reset();
+        mixer.resetEffects();
         long targetFrame = timeline.tempoMap().tickToFrame(targetTick);
         resetSequencerPosition(targetFrame);
         this.finished = false;
 
-        // Replay timeline [0..eventCursor) into pre-allocated scratch slots to recover sustained notes.
+        // Seed active notes from the nearest precomputed sparse checkpoint (zero allocation).
+        int cpIdx = timeline.checkpointIndexForEventCursor(eventCursor);
+        int cpEventStart = timeline.checkpointEventIndex(cpIdx);
         int activeCount = 0;
         final int maxScratch = seekActiveTrack.length;
-        for (int i = 0; i < eventCursor; i++) {
+        int snapStart = timeline.checkpointNoteStart(cpIdx);
+        int snapEnd = timeline.checkpointNoteEnd(cpIdx);
+        for (int s = snapStart; s < snapEnd && activeCount < maxScratch; s++) {
+            seekActiveTrack[activeCount] = timeline.cpTrack(s);
+            seekActiveNoteId[activeCount] = timeline.cpNoteId(s);
+            seekActiveMidi[activeCount] = timeline.cpMidi(s);
+            seekActiveVel[activeCount] = timeline.cpVel(s);
+            seekActiveFrame[activeCount] = timeline.cpStartFrame(s);
+            seekActiveOrdinal[activeCount] = timeline.cpOrdinal(s);
+            activeCount++;
+        }
+
+        // Replay only the bounded delta [cpEventStart .. eventCursor) (< CHECKPOINT_EVENT_STRIDE events).
+        for (int i = cpEventStart; i < eventCursor; i++) {
             byte type = timeline.eventType(i);
             int track = timeline.trackIndex(i);
             int noteId = timeline.noteId(i);
@@ -469,7 +494,6 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                     activeCount++;
                 }
             } else {
-                // Remove matching active note
                 for (int j = 0; j < activeCount; j++) {
                     boolean matches = (noteId > 0)
                             ? (seekActiveTrack[j] == track && seekActiveNoteId[j] == noteId)

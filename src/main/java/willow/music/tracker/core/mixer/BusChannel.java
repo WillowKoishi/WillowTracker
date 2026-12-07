@@ -27,6 +27,12 @@ public final class BusChannel {
     private float gainStepPerSample;
     private int rampSamplesRemaining;
 
+    // Multiplicative cross-pattern automation gain (never overrides interactive mute/setBusGain!)
+    private float autoGain = 1.0f;
+    private float autoTarget = 1.0f;
+    private float autoStepPerSample = 0.0f;
+    private int autoRampSamplesRemaining = 0;
+
     public BusChannel(BusDef def, int sampleRate, int maxBlockSize) {
         this.index = def.index();
         this.name = def.name();
@@ -69,6 +75,14 @@ public final class BusChannel {
         return observedGain;
     }
 
+    public float hostGain() {
+        return currentGain;
+    }
+
+    public float automationGain() {
+        return autoGain;
+    }
+
     public void resetEffects() {
         for (AudioEffect effect : effects) {
             effect.reset();
@@ -92,6 +106,22 @@ public final class BusChannel {
         }
     }
 
+    public void setAutomationGain(float newAutoGain, float rampMs) {
+        float clampedTarget = Math.max(0.0f, Math.min(2.0f, Float.isFinite(newAutoGain) ? newAutoGain : 1.0f));
+        float clampedRampMs = Math.max(0.0f, Float.isFinite(rampMs) ? rampMs : 0.0f);
+        this.autoTarget = clampedTarget;
+
+        int rampSamples = Math.round((clampedRampMs * 0.001f) * sampleRate);
+        if (rampSamples <= 0) {
+            this.autoGain = clampedTarget;
+            this.autoStepPerSample = 0.0f;
+            this.autoRampSamplesRemaining = 0;
+        } else {
+            this.autoStepPerSample = (clampedTarget - this.autoGain) / rampSamples;
+            this.autoRampSamplesRemaining = rampSamples;
+        }
+    }
+
     public void clearBuffer(int frames) {
         Arrays.fill(leftBuffer, 0, frames, 0.0f);
         Arrays.fill(rightBuffer, 0, frames, 0.0f);
@@ -107,13 +137,26 @@ public final class BusChannel {
         }
 
         // Fast path: strictly silent steady-state -> zero contribution to master.
-        if (rampSamplesRemaining == 0 && currentGain == 0.0f) {
-            observedGain = 0.0f;
+        if ((rampSamplesRemaining == 0 && currentGain == 0.0f)
+                || (autoRampSamplesRemaining == 0 && autoGain == 0.0f)) {
+            if (rampSamplesRemaining > 0) {
+                int step = Math.min(frames, rampSamplesRemaining);
+                currentGain += gainStepPerSample * step;
+                rampSamplesRemaining -= step;
+                if (rampSamplesRemaining == 0) { currentGain = targetGain; gainStepPerSample = 0.0f; }
+            }
+            if (autoRampSamplesRemaining > 0) {
+                int step = Math.min(frames, autoRampSamplesRemaining);
+                autoGain += autoStepPerSample * step;
+                autoRampSamplesRemaining -= step;
+                if (autoRampSamplesRemaining == 0) { autoGain = autoTarget; autoStepPerSample = 0.0f; }
+            }
+            observedGain = currentGain * autoGain;
             return;
         }
 
-        if (rampSamplesRemaining == 0) {
-            final float g = currentGain;
+        if (rampSamplesRemaining == 0 && autoRampSamplesRemaining == 0) {
+            final float g = currentGain * autoGain;
             for (int i = 0; i < frames; i++) {
                 masterLeft[i] += ParamValidation.sanitizeSample(leftBuffer[i]) * g;
                 masterRight[i] += ParamValidation.sanitizeSample(rightBuffer[i]) * g;
@@ -131,11 +174,20 @@ public final class BusChannel {
                     gainStepPerSample = 0.0f;
                 }
             }
-            if (currentGain != 0.0f) {
-                masterLeft[i] += ParamValidation.sanitizeSample(leftBuffer[i]) * currentGain;
-                masterRight[i] += ParamValidation.sanitizeSample(rightBuffer[i]) * currentGain;
+            if (autoRampSamplesRemaining > 0) {
+                autoGain += autoStepPerSample;
+                autoRampSamplesRemaining--;
+                if (autoRampSamplesRemaining == 0) {
+                    autoGain = autoTarget;
+                    autoStepPerSample = 0.0f;
+                }
+            }
+            float g = currentGain * autoGain;
+            if (g != 0.0f) {
+                masterLeft[i] += ParamValidation.sanitizeSample(leftBuffer[i]) * g;
+                masterRight[i] += ParamValidation.sanitizeSample(rightBuffer[i]) * g;
             }
         }
-        observedGain = currentGain;
+        observedGain = currentGain * autoGain;
     }
 }

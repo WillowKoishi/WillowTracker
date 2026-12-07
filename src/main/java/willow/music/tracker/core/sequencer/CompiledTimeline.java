@@ -6,12 +6,15 @@ import java.util.List;
 
 /**
  * Load-time compiled flat primitive event timeline enabling zero-allocation,
- * sample-accurate real-time sequencing and drift-free looping.
+ * sample-accurate real-time sequencing, drift-free looping, and {@code O(log C)}
+ * sparse state-checkpoint long-distance seeking (ADR-003).
  */
 public final class CompiledTimeline {
 
     public static final byte TYPE_NOTE_OFF = 0;
     public static final byte TYPE_NOTE_ON = 1;
+    /** Sparse checkpoint stride in events for fast long-distance seeking. */
+    public static final int CHECKPOINT_EVENT_STRIDE = 128;
 
     private final TempoMap.Compiled tempoMap;
     private final int eventCount;
@@ -22,6 +25,17 @@ public final class CompiledTimeline {
     private final int[] noteIds;
     private final int[] midiNotes;
     private final float[] velocities;
+
+    // Precomputed sparse seek checkpoints (compact CSR-style flattened primitive arrays)
+    private final int checkpointCount;
+    private final int[] checkpointEventIndices;
+    private final int[] cpNoteOffsets; // length = checkpointCount + 1
+    private final int[] cpTrack;
+    private final int[] cpNoteId;
+    private final int[] cpMidi;
+    private final float[] cpVel;
+    private final long[] cpStartFrame;
+    private final int[] cpOrdinal;
 
     private final long songEndFrame;
     private final boolean loopEnabled;
@@ -44,6 +58,15 @@ public final class CompiledTimeline {
             int midiNote,
             float velocity,
             int seqOrder) {
+    }
+
+    private record ActiveNoteSnap(
+            int trackIndex,
+            int noteId,
+            int midiNote,
+            float velocity,
+            long startFrame,
+            int ordinal) {
     }
 
     private CompiledTimeline(
@@ -74,6 +97,63 @@ public final class CompiledTimeline {
             this.noteIds[i] = e.noteId;
             this.midiNotes[i] = e.midiNote;
             this.velocities[i] = e.velocity;
+        }
+
+        // Build sparse seek checkpoints every CHECKPOINT_EVENT_STRIDE events at load time.
+        int numCps = (eventCount / CHECKPOINT_EVENT_STRIDE) + 1;
+        this.checkpointCount = numCps;
+        this.checkpointEventIndices = new int[numCps];
+        this.cpNoteOffsets = new int[numCps + 1];
+
+        List<ActiveNoteSnap> active = new ArrayList<>(64);
+        List<ActiveNoteSnap> allSnaps = new ArrayList<>(numCps * 16);
+        int cpIdx = 0;
+        for (int i = 0; i <= eventCount; i++) {
+            if (i % CHECKPOINT_EVENT_STRIDE == 0) {
+                this.checkpointEventIndices[cpIdx] = i;
+                this.cpNoteOffsets[cpIdx] = allSnaps.size();
+                allSnaps.addAll(active);
+                cpIdx++;
+            }
+            if (i == eventCount) {
+                break;
+            }
+            byte type = eventTypes[i];
+            int trk = trackIndices[i];
+            int nid = noteIds[i];
+            int midi = midiNotes[i];
+            if (type == TYPE_NOTE_ON) {
+                active.add(new ActiveNoteSnap(trk, nid, midi, velocities[i], eventFrames[i], i));
+            } else {
+                for (int j = 0; j < active.size(); j++) {
+                    ActiveNoteSnap a = active.get(j);
+                    boolean match = (nid > 0)
+                            ? (a.trackIndex == trk && a.noteId == nid)
+                            : (a.trackIndex == trk && a.midiNote == midi);
+                    if (match) {
+                        active.remove(j);
+                        break;
+                    }
+                }
+            }
+        }
+        this.cpNoteOffsets[numCps] = allSnaps.size();
+
+        int totalSnaps = allSnaps.size();
+        this.cpTrack = new int[totalSnaps];
+        this.cpNoteId = new int[totalSnaps];
+        this.cpMidi = new int[totalSnaps];
+        this.cpVel = new float[totalSnaps];
+        this.cpStartFrame = new long[totalSnaps];
+        this.cpOrdinal = new int[totalSnaps];
+        for (int k = 0; k < totalSnaps; k++) {
+            ActiveNoteSnap s = allSnaps.get(k);
+            this.cpTrack[k] = s.trackIndex;
+            this.cpNoteId[k] = s.noteId;
+            this.cpMidi[k] = s.midiNote;
+            this.cpVel[k] = s.velocity;
+            this.cpStartFrame[k] = s.startFrame;
+            this.cpOrdinal[k] = s.ordinal;
         }
 
         this.songEndFrame = songEndFrame;
@@ -152,83 +232,55 @@ public final class CompiledTimeline {
         return lo;
     }
 
-    public TempoMap.Compiled tempoMap() {
-        return tempoMap;
+    /**
+     * Returns the index of the latest checkpoint whose event cursor is {@code <= targetEventCursor}.
+     */
+    public int checkpointIndexForEventCursor(int targetEventCursor) {
+        int cp = Math.max(0, targetEventCursor / CHECKPOINT_EVENT_STRIDE);
+        return Math.min(checkpointCount - 1, cp);
     }
 
-    public int eventCount() {
-        return eventCount;
+    public int checkpointCount() {
+        return checkpointCount;
     }
 
-    public long eventFrame(int index) {
-        return eventFrames[index];
+    public int checkpointEventIndex(int cpIdx) {
+        return checkpointEventIndices[cpIdx];
     }
 
-    public long eventTick(int index) {
-        return eventTicks[index];
+    public int checkpointNoteStart(int cpIdx) {
+        return cpNoteOffsets[cpIdx];
     }
 
-    public int trackIndex(int index) {
-        return trackIndices[index];
+    public int checkpointNoteEnd(int cpIdx) {
+        return cpNoteOffsets[cpIdx + 1];
     }
 
-    public byte eventType(int index) {
-        return eventTypes[index];
-    }
+    public int cpTrack(int snapIdx) { return cpTrack[snapIdx]; }
+    public int cpNoteId(int snapIdx) { return cpNoteId[snapIdx]; }
+    public int cpMidi(int snapIdx) { return cpMidi[snapIdx]; }
+    public float cpVel(int snapIdx) { return cpVel[snapIdx]; }
+    public long cpStartFrame(int snapIdx) { return cpStartFrame[snapIdx]; }
+    public int cpOrdinal(int snapIdx) { return cpOrdinal[snapIdx]; }
 
-    public int noteId(int index) {
-        return noteIds[index];
-    }
-
-    public int midiNote(int index) {
-        return midiNotes[index];
-    }
-
-    public float velocity(int index) {
-        return velocities[index];
-    }
-
-    public long songEndFrame() {
-        return songEndFrame;
-    }
-
-    public boolean loopEnabled() {
-        return loopEnabled;
-    }
-
-    public long loopStartTick() {
-        return loopStartTick;
-    }
-
-    public long loopEndTick() {
-        return loopEndTick;
-    }
-
-    public double exactLoopStartFrame() {
-        return exactLoopStartFrame;
-    }
-
-    public double exactLoopEndFrame() {
-        return exactLoopEndFrame;
-    }
-
-    public double exactLoopLengthFrames() {
-        return exactLoopLengthFrames;
-    }
-
-    public long loopStartFrame() {
-        return loopStartFrame;
-    }
-
-    public long loopEndFrame() {
-        return loopEndFrame;
-    }
-
-    public int loopStartEventIndex() {
-        return loopStartEventIndex;
-    }
-
-    public int loopEndEventIndex() {
-        return loopEndEventIndex;
-    }
+    public TempoMap.Compiled tempoMap() { return tempoMap; }
+    public int eventCount() { return eventCount; }
+    public long eventFrame(int index) { return eventFrames[index]; }
+    public long eventTick(int index) { return eventTicks[index]; }
+    public int trackIndex(int index) { return trackIndices[index]; }
+    public byte eventType(int index) { return eventTypes[index]; }
+    public int noteId(int index) { return noteIds[index]; }
+    public int midiNote(int index) { return midiNotes[index]; }
+    public float velocity(int index) { return velocities[index]; }
+    public long songEndFrame() { return songEndFrame; }
+    public boolean loopEnabled() { return loopEnabled; }
+    public long loopStartTick() { return loopStartTick; }
+    public long loopEndTick() { return loopEndTick; }
+    public double exactLoopStartFrame() { return exactLoopStartFrame; }
+    public double exactLoopEndFrame() { return exactLoopEndFrame; }
+    public double exactLoopLengthFrames() { return exactLoopLengthFrames; }
+    public long loopStartFrame() { return loopStartFrame; }
+    public long loopEndFrame() { return loopEndFrame; }
+    public int loopStartEventIndex() { return loopStartEventIndex; }
+    public int loopEndEventIndex() { return loopEndEventIndex; }
 }

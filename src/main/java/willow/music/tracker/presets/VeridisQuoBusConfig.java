@@ -12,18 +12,8 @@ import willow.music.tracker.core.sequencer.BusDef;
 import java.util.List;
 
 /**
- * Isolated 5-Bus DSP chain definitions for the Veridis Quo sound-design architecture
+ * Isolated 5-Bus DSP chain definitions for the Veridis Quo sound-design architecture (v5)
  * (ADR-005 Option A: per-bus isolated DSP instances with post-FX smoothed gain).
- *
- * <p>Bus mapping (v2 — tuned for warm baroque DX7 tone, deep Moog sub, lush Prophet-5 8-stage Phaser,
- * and pillowy French House drum glue):
- * <ul>
- *   <li>0: melody — Warm LPF 3.6 kHz -> Stereo Chorus (wet 0.30) -> HPF 140 Hz -> Warm Hall Reverb (1.8 s)</li>
- *   <li>1: harmony — Warm LPF 3.0 kHz -> Stereo Chorus (wet 0.34) -> HPF 110 Hz -> Cathedral Reverb (2.1 s)</li>
- *   <li>2: bass — Analog 2x-OS Saturation -> Low-Shelf +2.5 dB @ 80 Hz -> Warm LPF 900 Hz</li>
- *   <li>3: modulation — Deep 8-Stage Stereo Phaser (0.16 Hz, 240-2600 Hz, fb 0.56, wet 0.68) -> BPM Delay -> Reverb (2.2 s)</li>
- *   <li>4: rhythm — Deep Kick Punch (+2.5 dB @ 58 Hz) -> Silky Vintage High-Shelf (-2.0 dB @ 6.5 kHz) -> Glue Compressor</li>
- * </ul>
  */
 public final class VeridisQuoBusConfig {
 
@@ -38,36 +28,46 @@ public final class VeridisQuoBusConfig {
 
     public static List<BusDef> fiveIsolatedBuses(double bpm) {
         BusDef melody = new BusDef(0, BUS_MELODY, 1.0f, List.of(
-                () -> BiquadEqEffect.lpf(6200.0f),
-                () -> BiquadEqEffect.peaking(1650.0f, 0.9f, 2.5f),
-                () -> new ChorusEffect(0.32f, 18.0f, 2.8f, 0.30f),
-                () -> BiquadEqEffect.hpf(140.0f),
-                () -> new FdnReverbEffect(1.8f, 0.45f, 0.25f)
+                () -> BiquadEqEffect.lpf(6400.0f),
+                () -> BiquadEqEffect.peaking(350.0f, 0.90f, -2.0f),
+                () -> BiquadEqEffect.peaking(1650.0f, 0.85f, 2.6f),
+                () -> BiquadEqEffect.highShelf(2800.0f, 2.0f),
+                () -> new ChorusEffect(0.28f, 17.5f, 2.0f, 0.25f, 0.20),
+                () -> BiquadEqEffect.hpf(160.0f),
+                () -> StereoDelayEffect.bpmSynced(bpm, 0.75, 0.5, 0.34f, 4200.0f, 0.17f, true),
+                () -> new FdnReverbEffect(2.9f, 0.34f, 0.30f)
         ));
 
         BusDef harmony = new BusDef(1, BUS_HARMONY, 1.0f, List.of(
-                () -> BiquadEqEffect.lpf(5600.0f),
-                () -> BiquadEqEffect.peaking(1400.0f, 0.85f, 2.0f),
-                () -> new ChorusEffect(0.22f, 21.0f, 3.2f, 0.34f),
-                () -> BiquadEqEffect.hpf(110.0f),
-                () -> new FdnReverbEffect(2.0f, 0.48f, 0.26f)
+                () -> BiquadEqEffect.lpf(5400.0f),
+                () -> BiquadEqEffect.peaking(175.0f, 0.85f, 2.8f),
+                () -> BiquadEqEffect.peaking(360.0f, 0.90f, -2.5f),
+                () -> BiquadEqEffect.peaking(1500.0f, 0.85f, 1.8f),
+                () -> new ChorusEffect(0.20f, 20.5f, 2.2f, 0.27f, 0.20),
+                () -> BiquadEqEffect.hpf(58.0f),
+                () -> new FdnReverbEffect(3.1f, 0.35f, 0.32f)
         ));
 
         BusDef bass = new BusDef(2, BUS_BASS, 1.0f, List.of(
-                () -> new SaturationEffect(1.55f, 0.40f, true),
-                () -> BiquadEqEffect.lowShelf(80.0f, 2.5f),
+                () -> new SaturationEffect(1.38f, 0.30f, true),
+                () -> BiquadEqEffect.peaking(175.0f, 0.85f, 2.6f),
+                () -> BiquadEqEffect.peaking(360.0f, 1.0f, -2.0f),
                 () -> BiquadEqEffect.lpf(900.0f)
         ));
 
         BusDef modulation = new BusDef(3, BUS_MODULATION, 1.0f, List.of(
-                () -> new PhaserEffect(8, 0.17f, 220.0f, 3200.0f, 0.62f, 0.72f, 1.0 / 6.0),
-                () -> StereoDelayEffect.bpmSynced(bpm, 0.5, 0.75, 0.32f, 4600.0f, 0.22f, true),
-                () -> new FdnReverbEffect(2.2f, 0.42f, 0.26f)
+                () -> BiquadEqEffect.peaking(180.0f, 0.85f, 2.2f),
+                () -> BiquadEqEffect.peaking(360.0f, 0.90f, -1.8f),
+                () -> new PhaserEffect(8, 0.16f, 240.0f, 3600.0f, 0.58f, 0.64f, 1.0 / 7.0),
+                () -> StereoDelayEffect.bpmSynced(bpm, 0.5, 0.75, 0.36f, 4400.0f, 0.21f, true),
+                () -> new FdnReverbEffect(3.2f, 0.32f, 0.30f)
         ));
 
         BusDef rhythm = new BusDef(4, BUS_RHYTHM, 1.0f, List.of(
-                () -> BiquadEqEffect.peaking(58.0f, 1.1f, 2.2f),
-                CompressorEffect::rhythmGlue
+                () -> BiquadEqEffect.peaking(52.5f, 1.25f, 4.0f),
+                () -> BiquadEqEffect.peaking(180.0f, 0.95f, 2.2f),
+                () -> BiquadEqEffect.highShelf(3600.0f, 1.8f),
+                () -> new CompressorEffect(-8.5f, 1.6f, 25.0f, 120.0f, 0.8f)
         ));
 
         return List.of(melody, harmony, bass, modulation, rhythm);

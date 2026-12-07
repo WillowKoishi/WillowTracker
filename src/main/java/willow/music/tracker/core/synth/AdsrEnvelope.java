@@ -140,14 +140,68 @@ public final class AdsrEnvelope {
     }
 
     /**
-     * Advances envelope state by {@code samples} without generating audio (used for deterministic seek replay).
+     * Advances envelope state by {@code samples} in O(1) closed form (used for fast deterministic seek replay).
      */
     public void advanceSilent(long samples) {
-        for (long i = 0; i < samples && stage != Stage.IDLE; i++) {
-            nextSample();
-            if (stage == Stage.SUSTAIN) {
-                break;
+        long rem = samples;
+        while (rem > 0L && stage != Stage.IDLE && stage != Stage.SUSTAIN) {
+            if (stage == Stage.ATTACK) {
+                if (attackStep <= 0.0f) {
+                    level = 1.0f;
+                    transitionAfterAttack();
+                } else {
+                    long needed = (long) Math.ceil(Math.max(0.0, (1.0 - level) / attackStep));
+                    if (rem < needed) {
+                        level = Math.min(1.0f, level + attackStep * rem);
+                        rem = 0L;
+                    } else {
+                        rem -= Math.max(1L, needed);
+                        level = 1.0f;
+                        transitionAfterAttack();
+                    }
+                }
+            } else if (stage == Stage.DECAY) {
+                if (decayCoeff <= 0.0f) {
+                    level = sustainLevel;
+                    stage = (sustainLevel <= SILENCE_THRESHOLD) ? Stage.IDLE : Stage.SUSTAIN;
+                } else {
+                    double decayed = sustainLevel + (level - sustainLevel) * Math.pow(decayCoeff, rem);
+                    level = (float) decayed;
+                    if (Math.abs(level - sustainLevel) <= SILENCE_THRESHOLD) {
+                        level = sustainLevel;
+                        if (sustainLevel <= SILENCE_THRESHOLD) {
+                            level = 0.0f;
+                            stage = Stage.IDLE;
+                        } else {
+                            stage = Stage.SUSTAIN;
+                        }
+                    }
+                    rem = 0L;
+                }
+            } else if (stage == Stage.RELEASE) {
+                if (releaseCoeff <= 0.0f) {
+                    level = 0.0f;
+                    stage = Stage.IDLE;
+                } else {
+                    level = (float) (level * Math.pow(releaseCoeff, rem));
+                    if (level <= SILENCE_THRESHOLD) {
+                        level = 0.0f;
+                        stage = Stage.IDLE;
+                    }
+                    rem = 0L;
+                }
             }
+        }
+    }
+
+    private void transitionAfterAttack() {
+        stage = (decayCoeff <= 0.0f)
+                ? (sustainLevel <= SILENCE_THRESHOLD ? Stage.IDLE : Stage.SUSTAIN)
+                : Stage.DECAY;
+        if (stage == Stage.SUSTAIN) {
+            level = sustainLevel;
+        } else if (stage == Stage.IDLE) {
+            level = 0.0f;
         }
     }
 

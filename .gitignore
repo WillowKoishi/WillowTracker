@@ -1,26 +1,24 @@
-# Build outputs
+# Gradle & build outputs
 .gradle/
 build/
 out/
 
-# IDE files
+# IDE metadata
 .idea/
 *.iml
 *.ipr
 *.iws
 .vscode/
-.settings/
-.classpath
-.project
-
-# OS files
 .DS_Store
-Thumbs.db
 
-# Local reference audio / unauthorized external assets (never commit to public repo)
+# Local reference media, copyright audio/MIDI/SysEx, and rendered exports (ADR-006)
 local-ref/
-*.syx
+*.wav
 *.mp3
 *.flac
-*.wav
-!docs/**/*.wav
+*.ogg
+*.m4a
+*.mid
+*.midi
+*.syx
+*.wtk

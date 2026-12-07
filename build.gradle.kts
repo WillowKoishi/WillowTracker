@@ -39,7 +39,8 @@ tasks.jar {
     manifest {
         attributes(
             "Implementation-Title" to "WillowTracker Engine",
-            "Implementation-Version" to project.version
+            "Implementation-Version" to project.version,
+            "Implementation-Vendor" to "WillowKoishi (https://github.com/WillowKoishi/)"
         )
     }
 }
@@ -92,7 +93,15 @@ tasks.register<JavaExec>("runCrhExample") {
 
 tasks.register<JavaExec>("runEditor") {
     group = "application"
-    description = "Launch WillowTracker Studio GUI (Chinese Desktop Editor)."
+    description = "Launch WillowTracker 1990s Classic Chinese Desktop Tracker (FastTracker II / Impulse Tracker style)."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("willow.music.tracker.editor.WillowTrackerEditorMain")
+}
+
+tasks.register<JavaExec>("runVeridisQuoFaithful") {
+    group = "demo"
+    description = "Render the full 152-bar faithful Veridis Quo procedural arrangement to WAV + 5 stems."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("willow.music.tracker.examples.VeridisQuoFaithfulDemoMain")
+    args(layout.buildDirectory.dir("demos/veridis_quo_faithful").get().asFile.absolutePath, "true")
 }

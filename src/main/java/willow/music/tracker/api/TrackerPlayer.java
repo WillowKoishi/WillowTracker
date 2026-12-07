@@ -3,8 +3,13 @@ package willow.music.tracker.api;
 /**
  * Real-time / offline audio renderer for a loaded WillowTracker module.
  *
- * <p>Host thread may call transport and {@link BusControl} methods lock-free.
- * Audio thread calls {@link #render(float[], float[], int, int)} with steady-state zero heap allocation.
+ * <p><b>Strict SPSC Threading Contract:</b>
+ * <ul>
+ *   <li>Single Host Producer Thread: calls transport ({@link #play}, {@link #pause}, {@link #stop},
+ *       {@link #seekToTick}) and {@link BusControl} methods lock-free without blocking audio.</li>
+ *   <li>Single Audio Consumer Thread: calls {@link #render(float[], float[], int, int)} with
+ *       steady-state zero heap allocation.</li>
+ * </ul>
  */
 public interface TrackerPlayer extends BusControl {
 

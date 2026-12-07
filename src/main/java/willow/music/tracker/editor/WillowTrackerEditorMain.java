@@ -1,27 +1,21 @@
 package willow.music.tracker.editor;
 
-import willow.music.tracker.examples.M5FullMixAndStemsDemoMain;
-
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
-import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JSpinner;
-import javax.swing.JTabbedPane;
-import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
-import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.WindowConstants;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
@@ -29,183 +23,156 @@ import java.awt.event.WindowEvent;
 import java.nio.file.Path;
 
 /**
- * M8 独立编曲器主窗口（WillowTracker 编曲工作室，全中文纯 Swing 界面，零第三方 UI 依赖）。
+ * WillowTracker 90 年代经典风格纯原生中文桌面 Tracker（致敬 FastTracker II / Impulse Tracker / ProTracker）。
  *
- * <p>支持：钢琴卷帘与经典 Tracker 列表双视图、多轨编排时间轴、6-OP FM / 减法乐器可视化编辑与实时试听、
- * 跨 Pattern 对数/线性自动化编辑、五总线 500 ms 平滑交互混音台，以及 MIDI / DX7 .syx / .wtk / WAV 读写导出。
+ * <p>零 WebUI、零外部第三方依赖、纯 Java 21 原生桌面窗口：
+ * <ul>
+ *   <li>上半区：乐段序列表 (Order List) + 走带参数 + 双声道实时磷光示波器 + 5-Bus 实时混音台 + 编号乐器槽位</li>
+ *   <li>下半区：经典竖向 64 行 × 10 通道居中滚屏 Pattern 步进矩阵（支持 Z-M / Q-U 电脑键盘实时弹奏录入），可一键切换音色合成器与自动化曲线</li>
+ *   <li>音频引擎：170 ms 预缓冲防爆音 JavaSound 实时直驱 + 零分配纯 Java 合成器与 5-Bus 隔离 DSP</li>
+ * </ul>
  */
 public final class WillowTrackerEditorMain {
 
-    private final EditorProjectModel model;
-    private final JFrame frame;
-    private final JLabel statusLabel = new JLabel("就绪");
-    private final JLabel transportReadout = new JLabel("小节 001:1  |  复音: 00");
-    private final JSpinner bpmSpinner;
-    private final JToggleButton loopToggle;
-    private final JButton playPauseBtn;
+    private static final String CARD_MATRIX = "MATRIX";
+    private static final String CARD_SYNTH = "SYNTH";
+    private static final String CARD_AUTO = "AUTO";
 
-    private final PianoRollPanel pianoRollPanel;
-    private final ArrangementPanel arrangementPanel;
-    private final InstrumentEditorPanel instrumentEditorPanel;
-    private final AutomationEditorPanel automationEditorPanel;
-    private final BusMixerPanel busMixerPanel;
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(WillowTrackerEditorMain::launchRetroTracker);
+    }
 
-    private boolean syncingToolbar = false;
-
-    public WillowTrackerEditorMain(Path initialFile) {
+    private static void launchRetroTracker() {
         EditorTheme.installLookAndFeel();
-        this.model = new EditorProjectModel();
 
-        if (initialFile != null) {
-            try {
-                String lower = initialFile.toString().toLowerCase();
-                if (lower.endsWith(".mid") || lower.endsWith(".midi")) {
-                    model.importMidiFile(initialFile);
-                } else if (lower.endsWith(".wtk")) {
-                    model.openWtk(initialFile);
-                }
-            } catch (Exception ex) {
-                statusLabel.setText("加载初始文件失败：" + ex.getMessage());
-            }
-        }
+        EditorProjectModel model = new EditorProjectModel();
+        model.loadVeridisQuoFullArrangement();
 
-        this.frame = new JFrame("WillowTracker 编曲工作室 — 纯 Java 合成器与 Tracker 引擎");
-        frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.setMinimumSize(new Dimension(1180, 780));
-        frame.setPreferredSize(new Dimension(1340, 860));
-        frame.getContentPane().setBackground(EditorTheme.BG_DARKEST);
-        frame.setLayout(new BorderLayout(0, 4));
+        JFrame frame = new JFrame("WillowTracker v1.0 — 90年代经典中文桌面音序器 (" + model.title() + ")");
+        frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        frame.setMinimumSize(new Dimension(1180, 720));
+        frame.setSize(1360, 840);
+        frame.setLocationRelativeTo(null);
 
-        // 1. Top Transport & File Toolbar
-        JPanel toolbar = new JPanel(new BorderLayout(8, 0));
-        toolbar.setBackground(EditorTheme.BG_PANEL);
-        toolbar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, EditorTheme.GRID_LINE),
-                BorderFactory.createEmptyBorder(6, 10, 6, 10)));
+        JPanel root = new JPanel(new BorderLayout(0, 4));
+        root.setBackground(RetroTrackerStyle.BG_CHASSIS);
+        root.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
 
-        JPanel leftControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 7, 0));
-        leftControls.setBackground(EditorTheme.BG_PANEL);
+        // Lower deck: CardLayout (Default = Classic Vertical Pattern Matrix!)
+        TrackerPatternMatrixPanel matrix = new TrackerPatternMatrixPanel(model);
+        InstrumentEditorPanel synthPanel = new InstrumentEditorPanel(model);
+        AutomationEditorPanel autoPanel = new AutomationEditorPanel(model);
 
-        playPauseBtn = EditorTheme.styledButton("▶ 播放", EditorTheme.ACCENT_GREEN);
-        JButton stopBtn = EditorTheme.styledButton("■ 停止", null);
-        loopToggle = EditorTheme.styledToggle("循环播放", EditorTheme.ACCENT_CYAN);
-        loopToggle.setSelected(model.loopEnabled());
+        CardLayout lowerCards = new CardLayout();
+        JPanel lowerDeck = new JPanel(lowerCards);
+        lowerDeck.setBackground(RetroTrackerStyle.BG_CRT);
+        lowerDeck.add(matrix, CARD_MATRIX);
+        lowerDeck.add(synthPanel, CARD_SYNTH);
+        lowerDeck.add(autoPanel, CARD_AUTO);
 
-        bpmSpinner = new JSpinner(new SpinnerNumberModel(model.bpm(), 20.0, 300.0, 1.0));
-        bpmSpinner.setPreferredSize(new Dimension(72, 26));
-
-        transportReadout.setFont(EditorTheme.FONT_MONO.deriveFont(13f));
-        transportReadout.setForeground(EditorTheme.ACCENT_AMBER);
-        transportReadout.setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 8));
-
-        leftControls.add(playPauseBtn);
-        leftControls.add(stopBtn);
-        leftControls.add(loopToggle);
-        leftControls.add(new JLabel(" 速度 (BPM)："));
-        leftControls.add(bpmSpinner);
-        leftControls.add(transportReadout);
-
-        JPanel rightFiles = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        rightFiles.setBackground(EditorTheme.BG_PANEL);
-
-        JButton newDemoBtn = EditorTheme.styledButton("原创示例", null);
-        JButton importMidiBtn = EditorTheme.styledButton("导入 MIDI", EditorTheme.ACCENT_AMBER);
-        JButton importDx7Btn = EditorTheme.styledButton("导入 DX7", null);
-        JButton openWtkBtn = EditorTheme.styledButton("打开 .wtk", null);
-        JButton saveWtkBtn = EditorTheme.styledButton("保存 .wtk", null);
-        JButton exportWavBtn = EditorTheme.styledButton("导出 WAV", EditorTheme.ACCENT_CYAN);
-
-        rightFiles.add(newDemoBtn);
-        rightFiles.add(importMidiBtn);
-        rightFiles.add(importDx7Btn);
-        rightFiles.add(openWtkBtn);
-        rightFiles.add(saveWtkBtn);
-        rightFiles.add(exportWavBtn);
-
-        toolbar.add(leftControls, BorderLayout.WEST);
-        toolbar.add(rightFiles, BorderLayout.EAST);
-        frame.add(toolbar, BorderLayout.NORTH);
-
-        // 2. Center Tabs
-        this.pianoRollPanel = new PianoRollPanel(model);
-        this.arrangementPanel = new ArrangementPanel(model);
-        this.instrumentEditorPanel = new InstrumentEditorPanel(model);
-        this.automationEditorPanel = new AutomationEditorPanel(model);
-        this.busMixerPanel = new BusMixerPanel(model);
-
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.setFont(EditorTheme.FONT_BOLD);
-        tabs.addTab("钢琴卷帘与 Pattern", pianoRollPanel);
-        tabs.addTab("多轨编排时间轴", arrangementPanel);
-        tabs.addTab("乐器与合成器设计", instrumentEditorPanel);
-        tabs.addTab("跨 Pattern 自动化", automationEditorPanel);
-        frame.add(tabs, BorderLayout.CENTER);
-
-        // 3. Bottom Mixer + Status Bar
-        JPanel bottomArea = new JPanel(new BorderLayout(0, 2));
-        bottomArea.setBackground(EditorTheme.BG_DARKEST);
-        bottomArea.add(busMixerPanel, BorderLayout.CENTER);
-
-        JPanel statusBar = new JPanel(new BorderLayout());
-        statusBar.setBackground(EditorTheme.BG_PANEL);
-        statusBar.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
-        statusLabel.setForeground(EditorTheme.TEXT_SECONDARY);
-        statusBar.add(statusLabel, BorderLayout.WEST);
-        JLabel shortcutHint = new JLabel("快捷键：空格键 播放/暂停  |  48 kHz 立体声浮点渲染引擎");
-        shortcutHint.setForeground(EditorTheme.TEXT_SECONDARY);
-        statusBar.add(shortcutHint, BorderLayout.EAST);
-        bottomArea.add(statusBar, BorderLayout.SOUTH);
-        frame.add(bottomArea, BorderLayout.SOUTH);
-
-        // Wire actions
-        playPauseBtn.addActionListener(e -> togglePlayPause());
-        stopBtn.addActionListener(e -> {
-            model.stopPlayback();
-            updatePlayButtonState();
-            statusLabel.setText("已停止播放");
-        });
-        loopToggle.addActionListener(e -> {
-            if (!syncingToolbar) model.setLoopEnabled(loopToggle.isSelected());
-        });
-        bpmSpinner.addChangeListener(e -> {
-            if (!syncingToolbar) model.setBpm(((Number) bpmSpinner.getValue()).doubleValue());
-        });
-
-        newDemoBtn.addActionListener(e -> {
-            model.loadModule(M5FullMixAndStemsDemoMain.buildOriginalFullShowcase(48_000, 0x57494C4C4F575452L, true));
-            statusLabel.setText("已载入原创 10 轨 5 总线示例工程");
-        });
-        importMidiBtn.addActionListener(e -> onImportMidi());
-        importDx7Btn.addActionListener(e -> onImportDx7());
-        openWtkBtn.addActionListener(e -> onOpenWtk());
-        saveWtkBtn.addActionListener(e -> onSaveWtk());
-        exportWavBtn.addActionListener(e -> onExportWav());
-
-        // Spacebar shortcut for Play/Pause
-        frame.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-                .put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "togglePlay");
-        frame.getRootPane().getActionMap().put("togglePlay", new AbstractAction() {
+        // Upper deck: Authentic 1990s FT2/IT 3-Column Hardware Console
+        TrackerConsolePanel.FileCallbacks fileCb = new TrackerConsolePanel.FileCallbacks() {
             @Override
-            public void actionPerformed(ActionEvent e) {
-                togglePlayPause();
+            public void onLoadVeridisQuo() {
+                model.loadVeridisQuoFullArrangement();
+                matrix.setCurrentOrder(0, false);
+                frame.setTitle("WillowTracker v1.0 — " + model.title());
+                matrix.requestFocusInWindow();
             }
-        });
 
-        // Model listener
-        model.addListener(() -> SwingUtilities.invokeLater(this::refreshAllPanels));
+            @Override
+            public void onLoadOriginal() {
+                model.loadOriginalShowcase();
+                matrix.setCurrentOrder(0, false);
+                frame.setTitle("WillowTracker v1.0 — " + model.title());
+                matrix.requestFocusInWindow();
+            }
 
-        // 30 FPS UI timer for smooth playhead & stereo meter animation
+            @Override
+            public void onImportMidi() {
+                chooseFile(frame, "导入标准 MIDI (.mid)", "标准 MIDI 文件 (*.mid)", "mid", false, p -> {
+                    model.importMidiFile(p);
+                    matrix.setCurrentOrder(0, false);
+                    frame.setTitle("WillowTracker v1.0 — " + model.title());
+                });
+            }
+
+            @Override
+            public void onOpenWtk() {
+                chooseFile(frame, "打开 .wtk 工程", "WillowTracker 工程 (*.wtk)", "wtk", false, p -> {
+                    model.openWtk(p);
+                    matrix.setCurrentOrder(0, false);
+                    frame.setTitle("WillowTracker v1.0 — " + model.title());
+                });
+            }
+
+            @Override
+            public void onSaveWtk() {
+                chooseFile(frame, "保存压缩工程 (.wtk)", "WillowTracker 工程 (*.wtk)", "wtk", true, p -> {
+                    Path out = p.toString().endsWith(".wtk") ? p : Path.of(p + ".wtk");
+                    model.saveWtk(out);
+                    JOptionPane.showMessageDialog(frame, "已保存工程至：\n" + out);
+                });
+            }
+
+            @Override
+            public void onExportWav() {
+                chooseFile(frame, "导出 48 kHz 立体声 WAV", "WAV 音频 (*.wav)", "wav", true, p -> {
+                    Path out = p.toString().endsWith(".wav") ? p : Path.of(p + ".wav");
+                    model.exportWav(out);
+                    JOptionPane.showMessageDialog(frame, "已渲染导出 WAV：\n" + out);
+                });
+            }
+        };
+
+        TrackerConsolePanel console = new TrackerConsolePanel(model, matrix, view -> {
+            switch (view) {
+                case MATRIX -> { lowerCards.show(lowerDeck, CARD_MATRIX); matrix.requestFocusInWindow(); }
+                case SYNTH -> lowerCards.show(lowerDeck, CARD_SYNTH);
+                case AUTOMATION -> lowerCards.show(lowerDeck, CARD_AUTO);
+            }
+        }, fileCb);
+
+        // Bottom retro status bar
+        JPanel statusBar = new JPanel(new BorderLayout(10, 0));
+        statusBar.setBackground(RetroTrackerStyle.BG_PANEL);
+        statusBar.setBorder(BorderFactory.createCompoundBorder(
+                RetroTrackerStyle.sunkenBevel(),
+                BorderFactory.createEmptyBorder(3, 8, 3, 8)));
+
+        JLabel statusLeft = new JLabel("就绪");
+        statusLeft.setFont(RetroTrackerStyle.FONT_MONO_SM);
+        statusLeft.setForeground(RetroTrackerStyle.COL_NOTE);
+
+        JLabel statusRight = new JLabel("快捷键: 方向键移动 | Z-M/Q-U 键盘录入 | Del删音 | [/]八度 | 空格播放/暂停 | F5整曲 | F6本段 | F8停止");
+        statusRight.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        statusRight.setForeground(RetroTrackerStyle.TEXT_DIM);
+
+        statusBar.add(statusLeft, BorderLayout.WEST);
+        statusBar.add(statusRight, BorderLayout.EAST);
+
+        matrix.setStatusListener(statusLeft::setText);
+        matrix.setSelectionListener(console::refreshLiveVisuals);
+
+        // Global classic Tracker transport key bindings (F5 / F6 / F8 / Space)
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "playSong",
+                () -> console.playFromTick(0L));
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_F6, 0), "playOrder",
+                () -> console.playFromTick(matrix.currentOrder() * model.ppq() * 16L));
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_F8, 0), "stopSong",
+                model::stopPlayback);
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "togglePlay",
+                console::togglePlayPause);
+
+        root.add(console, BorderLayout.NORTH);
+        root.add(lowerDeck, BorderLayout.CENTER);
+        root.add(statusBar, BorderLayout.SOUTH);
+        frame.setContentPane(root);
+
+        // 30 fps lightweight visual refresh (never blocks the 170ms pre-primed JavaSound audio thread)
         Timer uiTimer = new Timer(33, e -> {
-            long tick = model.currentTick();
-            long beat = tick / Math.max(1, model.ppq());
-            long bar = (beat / 4) + 1;
-            long beatInBar = (beat % 4) + 1;
-            transportReadout.setText(String.format("小节 %03d:%d  |  活跃复音: %02d",
-                    bar, beatInBar, model.activeVoices()));
-            pianoRollPanel.repaintPlayhead();
-            arrangementPanel.repaintPlayhead();
-            automationEditorPanel.repaintPlayhead();
-            busMixerPanel.repaintMeters();
+            matrix.syncPlayheadFromModel();
+            console.refreshLiveVisuals();
         });
         uiTimer.start();
 
@@ -217,150 +184,37 @@ public final class WillowTrackerEditorMain {
             }
         });
 
-        refreshAllPanels();
-        frame.pack();
-        frame.setLocationRelativeTo(null);
-    }
-
-    private void togglePlayPause() {
-        if (model.isPlaybackRunning()) {
-            model.pausePlayback();
-            statusLabel.setText("已暂停");
-        } else {
-            try {
-                model.startPlayback();
-                statusLabel.setText("正在实时播放：" + model.title());
-            } catch (Exception ex) {
-                JOptionPane.showMessageDialog(frame, "无法打开音频输出设备：\n" + ex.getMessage(),
-                        "音频设备错误", JOptionPane.ERROR_MESSAGE);
-            }
-        }
-        updatePlayButtonState();
-    }
-
-    private void updatePlayButtonState() {
-        if (model.isPlaybackRunning()) {
-            playPauseBtn.setText("⏸ 暂停");
-            playPauseBtn.setBackground(EditorTheme.ACCENT_AMBER);
-        } else {
-            playPauseBtn.setText("▶ 播放");
-            playPauseBtn.setBackground(EditorTheme.ACCENT_GREEN);
-        }
-    }
-
-    private void refreshAllPanels() {
-        syncingToolbar = true;
-        try {
-            bpmSpinner.setValue(model.bpm());
-            loopToggle.setSelected(model.loopEnabled());
-            frame.setTitle("WillowTracker 编曲工作室 — " + model.title());
-            updatePlayButtonState();
-        } finally {
-            syncingToolbar = false;
-        }
-        pianoRollPanel.refreshFromModel();
-        arrangementPanel.refreshFromModel();
-        instrumentEditorPanel.refreshFromModel();
-        automationEditorPanel.refreshFromModel();
-        busMixerPanel.refreshFromModel();
-    }
-
-    private void onImportMidi() {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("导入标准 MIDI 文件 (.mid)");
-        fc.setFileFilter(new FileNameExtensionFilter("MIDI 文件 (*.mid, *.midi)", "mid", "midi"));
-        if (fc.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
-            try {
-                Path p = fc.getSelectedFile().toPath();
-                model.importMidiFile(p);
-                statusLabel.setText("已导入并自动去重 MIDI：" + p.getFileName()
-                        + "（独立 Pattern 数：" + model.patterns().size() + "）");
-            } catch (Exception ex) {
-                showError("导入 MIDI 失败", ex);
-            }
-        }
-    }
-
-    private void onImportDx7() {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("导入 Yamaha DX7 SysEx 音色 (.syx)");
-        fc.setFileFilter(new FileNameExtensionFilter("DX7 SysEx 文件 (*.syx)", "syx"));
-        if (fc.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
-            try {
-                Path p = fc.getSelectedFile().toPath();
-                int count = model.importDx7Sysex(p);
-                statusLabel.setText("已导入 " + count + " 个 DX7 FM 音色至乐器库：" + p.getFileName());
-            } catch (Exception ex) {
-                showError("导入 DX7 SysEx 失败", ex);
-            }
-        }
-    }
-
-    private void onOpenWtk() {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("打开 WillowTracker 工程 (.wtk)");
-        fc.setFileFilter(new FileNameExtensionFilter("WillowTracker 二进制工程 (*.wtk)", "wtk"));
-        if (fc.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
-            try {
-                Path p = fc.getSelectedFile().toPath();
-                model.openWtk(p);
-                statusLabel.setText("已打开工程：" + p.getFileName());
-            } catch (Exception ex) {
-                showError("打开 .wtk 工程失败", ex);
-            }
-        }
-    }
-
-    private void onSaveWtk() {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("保存 WillowTracker 二进制工程 (.wtk)");
-        fc.setFileFilter(new FileNameExtensionFilter("WillowTracker 二进制工程 (*.wtk)", "wtk"));
-        if (fc.showSaveDialog(frame) == JFileChooser.APPROVE_OPTION) {
-            try {
-                Path p = fc.getSelectedFile().toPath();
-                if (!p.toString().toLowerCase().endsWith(".wtk")) {
-                    p = Path.of(p + ".wtk");
-                }
-                model.saveWtk(p);
-                statusLabel.setText("已保存压缩工程：" + p.toAbsolutePath());
-            } catch (Exception ex) {
-                showError("保存 .wtk 工程失败", ex);
-            }
-        }
-    }
-
-    private void onExportWav() {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("离线渲染导出 48 kHz 立体声 WAV");
-        fc.setFileFilter(new FileNameExtensionFilter("WAV 音频文件 (*.wav)", "wav"));
-        if (fc.showSaveDialog(frame) == JFileChooser.APPROVE_OPTION) {
-            Path raw = fc.getSelectedFile().toPath();
-            Path target = raw.toString().toLowerCase().endsWith(".wav") ? raw : Path.of(raw + ".wav");
-            statusLabel.setText("正在离线渲染 WAV，请稍候……");
-            Thread worker = new Thread(() -> {
-                try {
-                    model.exportWav(target);
-                    SwingUtilities.invokeLater(() -> statusLabel.setText("WAV 导出完成：" + target.toAbsolutePath()));
-                } catch (Exception ex) {
-                    SwingUtilities.invokeLater(() -> showError("导出 WAV 失败", ex));
-                }
-            }, "WillowTracker-WavExport");
-            worker.setDaemon(true);
-            worker.start();
-        }
-    }
-
-    private void showError(String title, Exception ex) {
-        statusLabel.setText(title + "：" + ex.getMessage());
-        JOptionPane.showMessageDialog(frame, ex.getMessage(), title, JOptionPane.ERROR_MESSAGE);
-    }
-
-    public void showWindow() {
         frame.setVisible(true);
+        SwingUtilities.invokeLater(matrix::requestFocusInWindow);
     }
 
-    public static void main(String[] args) {
-        Path initial = (args.length > 0 && !args[0].isBlank()) ? Path.of(args[0]) : null;
-        SwingUtilities.invokeLater(() -> new WillowTrackerEditorMain(initial).showWindow());
+    private static void bindGlobalKey(JComponent root, KeyStroke stroke, String name, Runnable action) {
+        root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(stroke, name);
+        root.getActionMap().put(name, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                action.run();
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface PathConsumer {
+        void accept(Path p) throws Exception;
+    }
+
+    private static void chooseFile(
+            JFrame frame, String title, String desc, String ext, boolean save, PathConsumer action) {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle(title);
+        fc.setFileFilter(new FileNameExtensionFilter(desc, ext));
+        int res = save ? fc.showSaveDialog(frame) : fc.showOpenDialog(frame);
+        if (res == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
+            try {
+                action.accept(fc.getSelectedFile().toPath());
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(frame, "操作失败：" + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+            }
+        }
     }
 }

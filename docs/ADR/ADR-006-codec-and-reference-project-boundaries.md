@@ -1,23 +1,16 @@
-# ADR-006: File Format Strategy & Reference Project Boundaries
+# ADR-006: Binary/Text Codec & Public Repository Copyright Boundaries
 
-- **Status:** Accepted
-- **Date:** 2026-12-08
+## Status
+Accepted (Updated with explicit MIT license & local-study boundary rules)
 
 ## Context
-
-WillowTracker needs both human-readable authoring/tuning files and compact binary runtime modules (~20–50 KiB pure synthesis target), while strictly respecting copyright and licensing boundaries for any third-party reference works.
+WillowTracker ships a standalone zero-dependency pure-Java music engine and interactive sound-design suite. While sound-design benchmarking and ear-training may reference commercial tracks (*Veridis Quo*), any public repository release must maintain strict legal and engineering hygiene.
 
 ## Decision
-
-1. **Two-Tier Codec (M6)**:
-   - **Dev Format**: Hand-written zero-dependency readable text format for presets and songs (diff-friendly).
-   - **Binary Container**: Versioned big-endian chunk format (`HEAD`, `INST`, `PATT`, `ARRG`, `AUTO`, `BUSS`, `SAMP`) with unknown-chunk skipping, delta-tick + varint sparse event encoding, deduplicated pattern references, optional JDK `Deflate`, and strict anti-bomb/bounds validation.
-2. **Reference Project & Licensing Hygiene**:
-   - Public repository tests and default demos use **original compositions** only.
-   - Reference sound design parameters (e.g., *Veridis Quo* starting presets) are documented explicitly as original procedural synthesis approximations — never claimed as measured hardware data or derived from master recordings.
-   - Local reference MIDI/audio files are excluded via `.gitignore` (`local-ref/`, `*.wav`, `*.mp3`, `*.syx`).
-
-## Consequences
-
-- Safe, clean open-sourceable core repository with verifiable original test assets.
-- Clear separation between engine capability, sound design presets, and optional local reference verification.
+1. **License**: The WillowTracker engine, codecs, DSP suite, procedural presets, original demo compositions, and desktop tracker UI are licensed under the **MIT License** (`LICENSE` at repository root).
+2. **Strict No-Master-Sampling Rule**: All sound patches in `willow.music.tracker.presets` (`VeridisQuoPresets`, `ProceduralPercussion`, `VeridisQuoBusConfig`) are 100% original procedural synthesis definitions — zero extracted master audio, zero third-party sample packs, and zero hardware ROM dumps.
+3. **Copyright Boundary for Compositions**:
+   - **Public Original Compositions (MIT-licensed)**: `OriginalDemoSong`, `M1OriginalDemoMain`, `M2FmDemoMain`, `M3SubtractiveSamplerDemoMain`, `M5FullMixAndStemsDemoMain` — all default CI/unit tests and public benchmark suites run strictly on original compositions.
+   - **Local Study & Transcription References**: `VeridisQuoArrangementBuilder`, `VeridisQuoFaithfulDemoMain`, and `VeridisQuoMidiRenderMain` are provided strictly for private local ear-training and sound-design verification. Before publishing this repository publicly, third-party melody transcriptions must be excluded or moved under gitignored `local-ref/`.
+4. **Gitignore Enforcement**: `.gitignore` strictly blocks `local-ref/`, `*.wav`, `*.mp3`, `*.flac`, `*.m4a`, `*.mid`, `*.midi`, `*.syx`, and `*.wtk` from accidental commit.
+5. **Codec Security**: `BinaryModuleCodec` enforces magic header checks (`WTK1`), version checks, bounds validation on every chunk/array length, unknown-chunk forward skipping, and decompression-bomb caps.

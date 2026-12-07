@@ -17,6 +17,7 @@ import willow.music.tracker.core.sequencer.Pattern;
 import willow.music.tracker.core.sequencer.TempoMap;
 import willow.music.tracker.core.sequencer.TrackDef;
 import willow.music.tracker.examples.M5FullMixAndStemsDemoMain;
+import willow.music.tracker.examples.VeridisQuoArrangementBuilder;
 import willow.music.tracker.io.WavWriter;
 import willow.music.tracker.presets.VeridisQuoBusConfig;
 
@@ -47,12 +48,60 @@ public final class EditorProjectModel {
     }
 
     /**
-     * Lightweight peak-metering proxy wrapping a {@link TrackerPlayer} for UI meter bars.
+     * Immutable snapshot of real-time engine & JVM performance telemetry for UI display.
+     */
+    public record PerfSnapshot(
+            boolean running,
+            float dspCpuPct,
+            float dspCpuPeakPct,
+            float renderMs,
+            float budgetMs,
+            int activeVoices,
+            int maxVoices,
+            long xrunCount,
+            long lastAudioAllocBytes,
+            float bufferFillPct,
+            float bufferCapacityMs,
+            long heapUsedMb,
+            long heapMaxMb,
+            int sampleRate) {
+    }
+
+    /**
+     * Lightweight peak-metering, DSP performance telemetry & lock-free oscilloscope proxy
+     * wrapping a {@link TrackerPlayer}. All audio-thread updates are strictly zero-allocation.
      */
     private static final class MeteredPlayerProxy implements TrackerPlayer {
+        private static final int SCOPE_SIZE = 256;
+        private static final int CPU_HIST_SIZE = 64;
+        private static final com.sun.management.ThreadMXBean THREAD_ALLOC_BEAN = resolveAllocBean();
+
         private final TrackerPlayer delegate;
+        private final float[] scopeL = new float[SCOPE_SIZE];
+        private final float[] scopeR = new float[SCOPE_SIZE];
+        private final float[] cpuHist = new float[CPU_HIST_SIZE];
+        private volatile int scopeWritePos;
+        private volatile int cpuHistWritePos;
         volatile float peakL;
         volatile float peakR;
+        volatile float dspCpuPct;
+        volatile float dspCpuPeakPct;
+        volatile float lastRenderMs;
+        volatile float lastBudgetMs;
+        volatile long xrunCount;
+        volatile long lastAudioAllocBytes;
+        private int blockCounter;
+
+        private static com.sun.management.ThreadMXBean resolveAllocBean() {
+            try {
+                java.lang.management.ThreadMXBean bean = java.lang.management.ManagementFactory.getThreadMXBean();
+                if (bean instanceof com.sun.management.ThreadMXBean sun && sun.isThreadAllocatedMemorySupported()) {
+                    return sun;
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
 
         MeteredPlayerProxy(TrackerPlayer delegate) {
             this.delegate = delegate;
@@ -60,17 +109,68 @@ public final class EditorProjectModel {
 
         @Override
         public void render(float[] left, float[] right, int offset, int frames) {
+            long allocBefore = (THREAD_ALLOC_BEAN != null && (blockCounter & 7) == 0)
+                    ? THREAD_ALLOC_BEAN.getCurrentThreadAllocatedBytes() : -1L;
+            long t0 = System.nanoTime();
             delegate.render(left, right, offset, frames);
+            long elapsedNs = System.nanoTime() - t0;
+            if (allocBefore >= 0L) {
+                long delta = THREAD_ALLOC_BEAN.getCurrentThreadAllocatedBytes() - allocBefore;
+                lastAudioAllocBytes = Math.max(0L, delta);
+            }
+            blockCounter++;
+
+            double budgetNs = (frames * 1_000_000_000.0) / Math.max(1, delegate.getSampleRate());
+            float instCpu = (budgetNs > 0.0) ? (float) Math.min(999.0, (elapsedNs * 100.0) / budgetNs) : 0.0f;
+            dspCpuPct = (dspCpuPct == 0.0f) ? instCpu : (dspCpuPct * 0.82f + instCpu * 0.18f);
+            dspCpuPeakPct = Math.max(instCpu, dspCpuPeakPct * 0.988f);
+            lastRenderMs = (float) (elapsedNs / 1_000_000.0);
+            lastBudgetMs = (float) (budgetNs / 1_000_000.0);
+            if (elapsedNs > budgetNs && frames > 0) {
+                xrunCount++;
+            }
+            int hp = cpuHistWritePos;
+            cpuHist[hp] = dspCpuPct;
+            cpuHistWritePos = (hp + 1) & (CPU_HIST_SIZE - 1);
+
             float maxL = 0.0f;
             float maxR = 0.0f;
+            int wp = scopeWritePos;
+            // Downsample by 2 for wide readable retro oscilloscope window
             for (int i = 0; i < frames; i++) {
-                float al = Math.abs(left[offset + i]);
-                float ar = Math.abs(right[offset + i]);
+                float sl = left[offset + i];
+                float sr = right[offset + i];
+                float al = Math.abs(sl);
+                float ar = Math.abs(sr);
                 if (al > maxL) maxL = al;
                 if (ar > maxR) maxR = ar;
+                if ((i & 1) == 0) {
+                    scopeL[wp] = sl;
+                    scopeR[wp] = sr;
+                    wp = (wp + 1) & (SCOPE_SIZE - 1);
+                }
             }
-            peakL = Math.max(maxL, peakL * 0.82f);
-            peakR = Math.max(maxR, peakR * 0.82f);
+            scopeWritePos = wp;
+            peakL = Math.max(maxL, peakL * 0.80f);
+            peakR = Math.max(maxR, peakR * 0.80f);
+        }
+
+        void copyScope(float[] dstL, float[] dstR) {
+            int n = Math.min(dstL.length, SCOPE_SIZE);
+            int start = (scopeWritePos - n) & (SCOPE_SIZE - 1);
+            for (int i = 0; i < n; i++) {
+                int idx = (start + i) & (SCOPE_SIZE - 1);
+                dstL[i] = scopeL[idx];
+                dstR[i] = scopeR[idx];
+            }
+        }
+
+        void copyCpuHistory(float[] dst) {
+            int n = Math.min(dst.length, CPU_HIST_SIZE);
+            int start = (cpuHistWritePos - n) & (CPU_HIST_SIZE - 1);
+            for (int i = 0; i < n; i++) {
+                dst[i] = cpuHist[(start + i) & (CPU_HIST_SIZE - 1)];
+            }
         }
 
         @Override public void play() { delegate.play(); }
@@ -115,6 +215,8 @@ public final class EditorProjectModel {
     private MeteredPlayerProxy livePlayer;
     private JavaSoundRealtimeAdapter audioAdapter;
     private volatile boolean playbackRunning;
+    private final Object auditionLock = new Object();
+    private volatile JavaSoundRealtimeAdapter activeAuditionAdapter;
 
     public EditorProjectModel() {
         this(EngineConfig.defaults());
@@ -133,6 +235,56 @@ public final class EditorProjectModel {
     private void notifyChanged() {
         for (Listener l : listeners) {
             l.onProjectChanged();
+        }
+    }
+
+    public synchronized void loadVeridisQuoFullArrangement() {
+        loadModule(VeridisQuoArrangementBuilder.buildFullArrangement(
+                config.sampleRate(), config.masterSeed(), true));
+    }
+
+    public synchronized void loadOriginalShowcase() {
+        loadModule(M5FullMixAndStemsDemoMain.buildOriginalFullShowcase(
+                config.sampleRate(), config.masterSeed(), true));
+    }
+
+    public synchronized byte[] exportWtkBytes() throws IOException {
+        return BinaryModuleCodec.encode(toModuleData(), true);
+    }
+
+    public synchronized void openWtkBytes(byte[] bytes) throws IOException {
+        ModuleData raw = BinaryModuleCodec.decode(bytes);
+        double fileBpm = raw.tempoMap().getBpmAtTick(0L);
+        ModuleData withFx = BinaryModuleCodec.decode(bytes, VeridisQuoBusConfig.fiveIsolatedBuses(fileBpm));
+        loadModule(withFx);
+    }
+
+    public synchronized void importMidiBytes(byte[] bytes, String fileName) throws IOException {
+        Path tmp = Files.createTempFile("wtk_imp_", ".mid");
+        try {
+            Files.write(tmp, bytes);
+            importMidiFile(tmp);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    public synchronized int importDx7SysexBytes(byte[] bytes) {
+        List<InstrumentDef> imported = Dx7SysexImporter.importSysex(bytes, "dx7_imp");
+        for (InstrumentDef inst : imported) {
+            instruments.put(inst.id(), inst);
+        }
+        notifyChanged();
+        return imported.size();
+    }
+
+    public byte[] exportWavBytes() throws IOException {
+        Path tmp = Files.createTempFile("wtk_exp_", ".wav");
+        try {
+            exportWav(tmp);
+            return Files.readAllBytes(tmp);
+        } finally {
+            Files.deleteIfExists(tmp);
         }
     }
 
@@ -205,7 +357,7 @@ public final class EditorProjectModel {
         }
         long resumeTick = (livePlayer != null && !livePlayer.isFinished()) ? livePlayer.getCurrentTick() : 0L;
         rebuildPlayerAtTick(resumeTick, true);
-        audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, config.internalBlockSize());
+        audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, 1024);
         audioAdapter.start();
         playbackRunning = true;
     }
@@ -258,7 +410,7 @@ public final class EditorProjectModel {
             pausePlayback();
             try {
                 rebuildPlayerAtTick(curTick, true);
-                audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, config.internalBlockSize());
+                audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, 1024);
                 audioAdapter.start();
                 playbackRunning = true;
             } catch (LineUnavailableException ignored) {
@@ -270,15 +422,21 @@ public final class EditorProjectModel {
     }
 
     /**
-     * Auditions a single note or chord through the selected instrument on a short background thread.
+     * Auditions a single note or chord cleanly (closing any previous audition first so CoreAudio never crackles).
      */
     public void auditionNotes(InstrumentDef inst, int[] midiNotes, double durationSec) {
         if (inst == null || midiNotes == null || midiNotes.length == 0) return;
         Thread t = new Thread(() -> {
+            synchronized (auditionLock) {
+                if (activeAuditionAdapter != null) {
+                    activeAuditionAdapter.close();
+                    activeAuditionAdapter = null;
+                }
+            }
             long durTicks = Math.max(120L, Math.round(durationSec * (bpm / 60.0) * ppq));
             Pattern.Builder pb = Pattern.builder("aud", durTicks + ppq);
             for (int n : midiNotes) {
-                pb.addNote(0L, durTicks, Math.max(0, Math.min(127, n)), 0.85f);
+                pb.addNote(0L, durTicks, Math.max(0, Math.min(127, n)), 0.82f);
             }
             ModuleData mod = ModuleData.builder("Audition")
                     .ppq(ppq).bpm(bpm)
@@ -290,14 +448,75 @@ public final class EditorProjectModel {
                     .lengthTicks(durTicks + ppq)
                     .build();
             WillowTrackerPlayer p = new WillowTrackerPlayer(mod, config);
-            try (JavaSoundRealtimeAdapter out = new JavaSoundRealtimeAdapter(p, 256)) {
+            JavaSoundRealtimeAdapter out = new JavaSoundRealtimeAdapter(p, 1024);
+            synchronized (auditionLock) {
+                activeAuditionAdapter = out;
+            }
+            try {
                 out.start();
-                Thread.sleep((long) ((durationSec + 0.5) * 1000));
+                Thread.sleep((long) ((durationSec + 0.35) * 1000));
             } catch (Exception ignored) {
+            } finally {
+                out.close();
+                synchronized (auditionLock) {
+                    if (activeAuditionAdapter == out) {
+                        activeAuditionAdapter = null;
+                    }
+                }
             }
         }, "WillowTracker-Audition");
         t.setDaemon(true);
         t.start();
+    }
+
+    public void copyOscilloscopeSnapshot(float[] outL, float[] outR) {
+        MeteredPlayerProxy lp = this.livePlayer;
+        if (lp != null && playbackRunning) {
+            lp.copyScope(outL, outR);
+        } else {
+            java.util.Arrays.fill(outL, 0.0f);
+            java.util.Arrays.fill(outR, 0.0f);
+        }
+    }
+
+    public void copyCpuHistorySnapshot(float[] outHist) {
+        MeteredPlayerProxy lp = this.livePlayer;
+        if (lp != null && playbackRunning) {
+            lp.copyCpuHistory(outHist);
+        } else {
+            java.util.Arrays.fill(outHist, 0.0f);
+        }
+    }
+
+    public PerfSnapshot perfSnapshot() {
+        Runtime rt = Runtime.getRuntime();
+        long usedMb = Math.max(1L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
+        long maxMb = Math.max(usedMb, rt.maxMemory() / (1024L * 1024L));
+        MeteredPlayerProxy lp = this.livePlayer;
+        JavaSoundRealtimeAdapter ad = this.audioAdapter;
+        boolean run = this.playbackRunning && lp != null;
+        float bufCap = ad != null ? ad.getBufferCapacityMs() : 170.7f;
+        float bufFill = (run && ad != null) ? ad.getBufferFillPercent() : 0.0f;
+        if (!run) {
+            return new PerfSnapshot(
+                    false, 0.0f, 0.0f, 0.0f, (1024.0f * 1000.0f) / config.sampleRate(),
+                    0, config.maxVoices(), 0L, 0L, 0.0f, bufCap, usedMb, maxMb, config.sampleRate());
+        }
+        return new PerfSnapshot(
+                true,
+                lp.dspCpuPct,
+                lp.dspCpuPeakPct,
+                lp.lastRenderMs,
+                lp.lastBudgetMs > 0.0f ? lp.lastBudgetMs : (1024.0f * 1000.0f) / config.sampleRate(),
+                lp.getActiveVoiceCount(),
+                config.maxVoices(),
+                lp.xrunCount,
+                lp.lastAudioAllocBytes,
+                bufFill,
+                bufCap,
+                usedMb,
+                maxMb,
+                lp.getSampleRate());
     }
 
     // ---- Interactive 5-Bus Mixing Controls (Book of Truth 500ms Smooth Fades) ----

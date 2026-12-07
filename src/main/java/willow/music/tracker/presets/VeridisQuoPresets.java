@@ -12,12 +12,12 @@ import willow.music.tracker.core.instrument.VoiceMode;
 import willow.music.tracker.core.instrument.Waveform;
 
 /**
- * Procedural synthesis presets tuned for the Veridis Quo sound design architecture.
+ * Procedural synthesis presets tuned for the Veridis Quo sound design architecture (v3).
  *
  * <p>Inspired by Reverb Machine's Discovery synthesis breakdown (Yamaha DX7 Flute 2 + Pipes 2,
  * Minimoog warm analog bass, Roland Juno-60 resonant arpeggiator, Prophet-5 phased string pad)
- * and ear/spectral-matched against the reference mix — implemented 100% procedurally via
- * WillowTracker's pure-Java DSP (zero master audio sampling, zero hardware ROM dumps).
+ * and spectrally/dynamically matched against the reference recording — implemented 100% procedurally
+ * via WillowTracker's pure-Java DSP (zero master audio sampling, zero hardware ROM dumps).
  */
 public final class VeridisQuoPresets {
 
@@ -25,46 +25,46 @@ public final class VeridisQuoPresets {
     }
 
     /**
-     * 3.1 FM Flute (v2 — DX7 "Flute 2" inspired warm baroque lead flute).
+     * 3.1 FM Flute (v3 — DX7 "Flute 2" warm, round, slightly hazy baroque lead flute).
      *
-     * <p>Warm woody fundamental (ratio 1.0) with brief breathy chiff transient on attack
-     * (OP2 -> OP1 peaking at 0.64 rad, decaying quickly to a smooth 0.16 rad sustain),
-     * soft octave air harmonic (OP4 -> OP3), legato release, and subtle delayed vibrato.
+     * <p>Soft non-abrupt breath bloom (34 ms attack), silky singing legato tail (430 ms release),
+     * rounder low-index modulation (0.44 rad peak -> 0.10 rad warm sustain) for dreamy vintage
+     * warmth, plus delicate 2nd-harmonic flute air body and subtle delayed vibrato.
      */
     public static InstrumentDef fmFlute() {
         FmOperatorDef op1 = FmOperatorDef.builder()
                 .ratio(1.0)
                 .outputLevel(0.84f)
-                .adsr(22.0f, 220.0f, 0.88f, 210.0f)
+                .adsr(34.0f, 280.0f, 0.86f, 430.0f)
                 .velocitySensitivity(0.45f)
-                .keyLevelScaling(72, 0.0f, -1.8f)
+                .keyLevelScaling(72, 0.0f, -1.6f)
                 .build();
 
-        // OP2 -> OP1: soft baroque chiff bloom (0.64 rad peak -> 0.16 rad warm woody sustain)
+        // OP2 -> OP1: soft breathy baroque bloom without hard/metallic bite
         FmOperatorDef op2 = FmOperatorDef.builder()
                 .ratio(1.0)
                 .outputLevel(1.0f)
-                .adsr(10.0f, 95.0f, 0.25f, 110.0f)
-                .velocitySensitivity(0.55f)
+                .adsr(20.0f, 145.0f, 0.22f, 220.0f)
+                .velocitySensitivity(0.50f)
                 .keyLevelScaling(72, 0.0f, -3.0f)
                 .build();
 
-        // OP3: gentle 2nd harmonic hollow flute air body
+        // OP3: delicate 2nd-harmonic hollow flute shimmer (1-2 kHz presence)
         FmOperatorDef op3 = FmOperatorDef.builder()
                 .ratio(2.0)
-                .outputLevel(0.20f)
-                .adsr(20.0f, 200.0f, 0.85f, 190.0f)
-                .velocitySensitivity(0.45f)
-                .keyLevelScaling(72, 0.0f, -2.0f)
+                .outputLevel(0.24f)
+                .adsr(38.0f, 260.0f, 0.82f, 390.0f)
+                .velocitySensitivity(0.42f)
+                .keyLevelScaling(72, 0.0f, -1.8f)
                 .build();
 
-        // OP4 -> OP3: delicate upper breath transient (0.34 rad -> 0.08 rad)
+        // OP4 -> OP3: silky airy upper overtone bloom
         FmOperatorDef op4 = FmOperatorDef.builder()
                 .ratio(3.0)
                 .outputLevel(1.0f)
-                .adsr(10.0f, 95.0f, 0.24f, 100.0f)
-                .velocitySensitivity(0.60f)
-                .keyLevelScaling(72, 0.0f, -3.0f)
+                .adsr(24.0f, 130.0f, 0.25f, 210.0f)
+                .velocitySensitivity(0.55f)
+                .keyLevelScaling(72, 0.0f, -3.2f)
                 .build();
 
         FmPatchDef patch = FmPatchDef.builder()
@@ -74,82 +74,82 @@ public final class VeridisQuoPresets {
                 .operator(3, op4)
                 .operator(4, FmOperatorDef.DISABLED)
                 .operator(5, FmOperatorDef.DISABLED)
-                .connect(1, 0, 0.68f)
-                .connect(3, 2, 0.34f)
+                .connect(1, 0, 0.44f)
+                .connect(3, 2, 0.26f)
                 .carrier(0, 1.0f)
                 .carrier(2, 1.0f)
-                .vibrato(LfoParams.vibrato(4.8f, 5.5f, 180.0f, 140.0f))
-                .breathNoiseGain(0.022f)
+                .vibrato(LfoParams.vibrato(4.6f, 6.2f, 210.0f, 180.0f))
+                .breathNoiseGain(0.018f)
                 .algorithmHint(5)
                 .build();
 
         return InstrumentDef.builder("vq_fm_flute")
                 .name("FM 长笛主奏 (DX7 Flute 2 风格)")
                 .fmPatch(patch)
-                .gain(0.76f)
+                .gain(0.72f)
                 .voiceMode(VoiceMode.POLY)
                 .build();
     }
 
     /**
-     * 3.2 FM Pipes (v2 — DX7 "Pipes 2" inspired warm baroque drawbar pipe organ).
+     * 3.2 FM Pipes (v3 — DX7 "Pipes 2" hollow, hazy baroque positive/flute pipe organ).
      *
-     * <p>Three parallel 2-OP ranks matching classic baroque flute/positive organ registration:
-     * 8' Principal (ratio 1.0), 4' Octave Flute (ratio 2.0), and 2-2/3' Nazard/Twelfth (ratio 3.0)
-     * with low-index warm modulation for hollow cathedral warmth without harsh metallic grit.
+     * <p>Distinct slower pipe-speech bloom (28–42 ms staggered across 8'/4'/2-2/3' ranks)
+     * and lush 540 ms natural acoustic tail so chords flow seamlessly without abrupt edges
+     * or muddy 250–500 Hz midrange buildup.
      */
     public static InstrumentDef fmPipes() {
-        // 8' fundamental pipe
+        // 8' fundamental wooden principal pipe
         FmOperatorDef op1 = FmOperatorDef.builder()
                 .ratio(1.0)
-                .outputLevel(0.78f)
-                .adsr(18.0f, 180.0f, 0.92f, 260.0f)
-                .velocitySensitivity(0.35f)
-                .keyLevelScaling(67, 0.0f, -1.5f)
+                .outputLevel(0.80f)
+                .adsr(28.0f, 250.0f, 0.90f, 540.0f)
+                .velocitySensitivity(0.32f)
+                .keyLevelScaling(64, 0.0f, -1.4f)
                 .build();
 
         FmOperatorDef op2 = FmOperatorDef.builder()
                 .ratio(1.0)
                 .outputLevel(1.0f)
-                .adsr(12.0f, 140.0f, 0.55f, 180.0f)
-                .velocitySensitivity(0.40f)
-                .keyLevelScaling(67, 0.0f, -2.5f)
+                .adsr(20.0f, 170.0f, 0.48f, 280.0f)
+                .velocitySensitivity(0.35f)
+                .keyLevelScaling(64, 0.0f, -2.6f)
                 .build();
 
-        // 4' octave pipe with subtle acoustic beat detune
+        // 4' octave flute pipe with subtle acoustic beat detune
         FmOperatorDef op3 = FmOperatorDef.builder()
                 .ratio(2.0)
-                .outputLevel(0.34f)
-                .adsr(16.0f, 180.0f, 0.90f, 250.0f)
-                .velocitySensitivity(0.35f)
-                .detuneCents(1.8f)
-                .keyLevelScaling(67, 0.0f, -1.8f)
+                .outputLevel(0.30f)
+                .adsr(35.0f, 240.0f, 0.86f, 490.0f)
+                .velocitySensitivity(0.32f)
+                .detuneCents(2.2f)
+                .keyLevelScaling(64, 0.0f, -1.6f)
                 .build();
 
         FmOperatorDef op4 = FmOperatorDef.builder()
                 .ratio(2.0)
                 .outputLevel(1.0f)
-                .adsr(10.0f, 140.0f, 0.55f, 180.0f)
-                .velocitySensitivity(0.40f)
-                .keyLevelScaling(67, 0.0f, -2.5f)
+                .adsr(22.0f, 160.0f, 0.48f, 260.0f)
+                .velocitySensitivity(0.35f)
+                .keyLevelScaling(64, 0.0f, -2.8f)
                 .build();
 
-        // 2-2/3' Nazard (ratio 3.0): signature hollow baroque wood-organ color
+        // 2-2/3' Nazard (ratio 3.0): signature hollow baroque shimmer
         FmOperatorDef op5 = FmOperatorDef.builder()
                 .ratio(3.0)
-                .outputLevel(0.16f)
-                .adsr(18.0f, 160.0f, 0.88f, 230.0f)
-                .velocitySensitivity(0.30f)
-                .detuneCents(-1.8f)
-                .keyLevelScaling(67, 0.0f, -2.5f)
+                .outputLevel(0.15f)
+                .adsr(42.0f, 220.0f, 0.82f, 440.0f)
+                .velocitySensitivity(0.28f)
+                .detuneCents(-2.2f)
+                .keyLevelScaling(64, 0.0f, -2.2f)
                 .build();
 
         FmOperatorDef op6 = FmOperatorDef.builder()
                 .ratio(1.0)
                 .outputLevel(1.0f)
-                .adsr(10.0f, 120.0f, 0.50f, 160.0f)
-                .velocitySensitivity(0.40f)
-                .feedbackIndexRad(0.14f)
+                .adsr(20.0f, 150.0f, 0.44f, 240.0f)
+                .velocitySensitivity(0.35f)
+                .feedbackIndexRad(0.08f)
                 .build();
 
         FmPatchDef patch = FmPatchDef.builder()
@@ -159,9 +159,9 @@ public final class VeridisQuoPresets {
                 .operator(3, op4)
                 .operator(4, op5)
                 .operator(5, op6)
-                .connect(1, 0, 0.30f) // reedy 8' baroque pipe
-                .connect(3, 2, 0.22f) // bright 4' flute rank
-                .connect(5, 4, 0.16f) // hollow 2-2/3' reed rank
+                .connect(1, 0, 0.22f) // warm hollow 8' pipe
+                .connect(3, 2, 0.16f) // soft airy 4' rank
+                .connect(5, 4, 0.12f) // subtle baroque 2-2/3' sheen
                 .carrier(0, 1.0f)
                 .carrier(2, 1.0f)
                 .carrier(4, 1.0f)
@@ -171,60 +171,62 @@ public final class VeridisQuoPresets {
         return InstrumentDef.builder("vq_fm_pipes")
                 .name("FM 管风琴和弦 (DX7 Pipes 2 风格)")
                 .fmPatch(patch)
-                .gain(0.46f)
+                .gain(0.44f)
                 .voiceMode(VoiceMode.POLY)
                 .build();
     }
 
     /**
-     * 3.3 Analog Bass (v2 — Minimoog / Arturia Mini V inspired deep warm French House bass).
+     * 3.3 Analog Bass (v3 — Minimoog warm fundamental-focused French House bass).
      *
-     * <p>Thick dual detuned Saw + strong sub-octave Sine through a warm 24 dB/oct ladder-slope
-     * LPF (310 Hz cutoff) with gentle analog saturation and legato portamento.
+     * <p>Re-balanced oscillator octave ratio: places 90% of fundamental weight squarely in
+     * octave 0 (D2=73 Hz, G2=98 Hz, A2=110 Hz, F2=87 Hz, E2=82 Hz -> 60-120 Hz body!) via
+     * warm Saw + Triangle fundamentals, with only a restrained 10% -1 oct sub-sine so the
+     * 53 Hz Kick owns 20-60 Hz cleanly while Bass fills 60-120 Hz with solid weight.
      */
     public static InstrumentDef analogBass() {
         SubtractivePatchDef patch = SubtractivePatchDef.builder()
-                .osc(0, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.38f, 0.5f, 0, 0.0f))
-                .osc(1, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.20f, 0.5f, 0, 5.0f))
-                .osc(2, SubtractivePatchDef.OscSlot.of(Waveform.SINE, 0.42f, 0.5f, -1, 0.0f))
-                .ampEnvelope(AdsrParams.of(6.0f, 260.0f, 0.85f, 140.0f))
+                .osc(0, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.44f, 0.5f, 0, 0.0f))
+                .osc(1, SubtractivePatchDef.OscSlot.of(Waveform.TRIANGLE, 0.34f, 0.5f, 0, 2.5f))
+                .osc(2, SubtractivePatchDef.OscSlot.of(Waveform.SINE, 0.22f, 0.5f, -1, 0.0f))
+                .ampEnvelope(AdsrParams.of(8.0f, 280.0f, 0.86f, 185.0f))
                 .filter(FilterDef.of(
                         TptSvfFilter.Mode.LPF24,
-                        310.0f,
-                        0.95f,
-                        AdsrParams.of(4.0f, 200.0f, 0.20f, 120.0f),
-                        0.75f,
-                        0.15f))
-                .drive(1.45f)
+                        340.0f,
+                        0.85f,
+                        AdsrParams.of(6.0f, 195.0f, 0.24f, 150.0f),
+                        0.72f,
+                        0.16f))
+                .drive(1.36f)
                 .build();
 
         return InstrumentDef.builder("vq_analog_bass")
                 .name("模拟低音贝斯 (Minimoog 风格)")
                 .subtractivePatch(patch)
-                .gain(0.84f)
+                .gain(0.58f)
                 .voiceMode(VoiceMode.MONO)
-                .portamentoMs(18.0f)
+                .portamentoMs(22.0f)
                 .build();
     }
 
     /**
-     * 3.4 Resonant Arp (v2 — Roland Juno-60 / TAL-U-NO-LX inspired syncopated 16th-note arpeggiator).
+     * 3.4 Resonant Arp (v4 — Roland Juno-60 breathing, pitch-pure octave arpeggiator).
      *
-     * <p>Classic Juno DCO Saw + Pulse + Sub-octave Square through a 24 dB/oct resonant SVF LPF
-     * with snappy filter envelope, designed for smooth logarithmic cutoff automation across sections.
+     * <p>Warm Saw + Pulse + Octave-0 Triangle fundamental (no muddy -1 sub sidebands) with
+     * softer 4.5 ms attack and connected 145 ms release so consecutive 16th notes flow organically.
      */
     public static InstrumentDef resonantArp() {
         SubtractivePatchDef patch = SubtractivePatchDef.builder()
-                .osc(0, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.58f, 0.5f, 0, 0.0f))
-                .osc(1, SubtractivePatchDef.OscSlot.of(Waveform.PULSE, 0.24f, 0.42f, 0, 3.5f))
-                .osc(2, SubtractivePatchDef.OscSlot.of(Waveform.PULSE, 0.18f, 0.50f, -1, 0.0f))
-                .ampEnvelope(AdsrParams.of(2.0f, 95.0f, 0.12f, 55.0f))
+                .osc(0, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.48f, 0.5f, 0, 0.0f))
+                .osc(1, SubtractivePatchDef.OscSlot.of(Waveform.PULSE, 0.24f, 0.44f, 0, 3.5f))
+                .osc(2, SubtractivePatchDef.OscSlot.of(Waveform.TRIANGLE, 0.28f, 0.50f, 0, -2.0f))
+                .ampEnvelope(AdsrParams.of(4.5f, 145.0f, 0.26f, 145.0f))
                 .filter(FilterDef.of(
                         TptSvfFilter.Mode.LPF24,
-                        1150.0f,
-                        3.2f,
-                        AdsrParams.of(2.0f, 115.0f, 0.16f, 55.0f),
-                        1.6f,
+                        980.0f,
+                        2.65f,
+                        AdsrParams.of(4.0f, 160.0f, 0.24f, 125.0f),
+                        1.42f,
                         0.28f))
                 .drive(1.18f)
                 .build();
@@ -232,30 +234,27 @@ public final class VeridisQuoPresets {
         return InstrumentDef.builder("vq_resonant_arp")
                 .name("共振琶音合成器 (Juno-60 风格)")
                 .subtractivePatch(patch)
-                .gain(0.82f)
+                .gain(0.76f)
                 .voiceMode(VoiceMode.POLY)
                 .build();
     }
 
     /**
-     * 3.5 Phaser Pad (v2 — Prophet-5 / Arturia Prophet V inspired sweeping poly-strings).
-     *
-     * <p>Wide detuned dual Saws (±8.5 cents) + subtle upper-octave Triangle shimmer for lush
-     * harmonic content feeding the deep 8-stage stereo Phaser on the modulation bus.
+     * 3.5 Phaser Pad (v4 — Prophet-5 lush, warm, slow-blooming sweeping poly-strings).
      */
     public static InstrumentDef phaserPad() {
         SubtractivePatchDef patch = SubtractivePatchDef.builder()
-                .osc(0, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.42f, 0.5f, 0, -8.5f))
-                .osc(1, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.42f, 0.5f, 0, 8.5f))
-                .osc(2, SubtractivePatchDef.OscSlot.of(Waveform.TRIANGLE, 0.16f, 0.5f, 1, 2.0f))
-                .ampEnvelope(AdsrParams.of(360.0f, 350.0f, 0.90f, 850.0f))
-                .filter(FilterDef.of(TptSvfFilter.Mode.LPF12, 4200.0f, 1.25f))
+                .osc(0, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.40f, 0.5f, 0, -6.5f))
+                .osc(1, SubtractivePatchDef.OscSlot.of(Waveform.SAW, 0.40f, 0.5f, 0, 6.5f))
+                .osc(2, SubtractivePatchDef.OscSlot.of(Waveform.TRIANGLE, 0.20f, 0.5f, 1, 2.0f))
+                .ampEnvelope(AdsrParams.of(520.0f, 420.0f, 0.88f, 1300.0f))
+                .filter(FilterDef.of(TptSvfFilter.Mode.LPF12, 3100.0f, 1.15f))
                 .build();
 
         return InstrumentDef.builder("vq_phaser_pad")
                 .name("相位氛围铺底 (Prophet-5 Phaser 风格)")
                 .subtractivePatch(patch)
-                .gain(0.62f)
+                .gain(0.50f)
                 .voiceMode(VoiceMode.POLY)
                 .build();
     }
