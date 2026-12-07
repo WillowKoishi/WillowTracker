@@ -55,7 +55,7 @@ public final class WillowTrackerEditorMain {
         EditorProjectModel model = new EditorProjectModel();
         model.loadVeridisQuoFullArrangement();
 
-        JFrame frame = new JFrame("WillowTracker v1.0 — Synthwave 90年代经典中文桌面音序器 (" + model.title() + ")");
+        JFrame frame = new JFrame("WillowTracker v1.0 —  (" + model.title() + ")");
         frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         frame.setMinimumSize(new Dimension(1220, 740));
         frame.setSize(1400, 860);
