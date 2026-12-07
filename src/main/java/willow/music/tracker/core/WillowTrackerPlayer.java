@@ -1,0 +1,511 @@
+package willow.music.tracker.core;
+
+import willow.music.tracker.api.EngineConfig;
+import willow.music.tracker.api.TrackerPlayer;
+import willow.music.tracker.core.automation.AutomationCurve;
+import willow.music.tracker.core.automation.CompiledAutomation;
+import willow.music.tracker.core.instrument.InstrumentDef;
+import willow.music.tracker.core.mixer.BusChannel;
+import willow.music.tracker.core.mixer.CommandQueue;
+import willow.music.tracker.core.mixer.MasterMixer;
+import willow.music.tracker.core.sequencer.CompiledTimeline;
+import willow.music.tracker.core.sequencer.ModuleData;
+import willow.music.tracker.core.sequencer.TrackDef;
+import willow.music.tracker.core.voice.Voice;
+import willow.music.tracker.core.voice.VoicePool;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Core WillowTracker real-time / offline player.
+ *
+ * <p>Performs sample-accurate sub-block event splitting, lock-free command draining,
+ * pre-allocated voice rendering, and isolated per-bus mixing with zero steady-state heap allocation.
+ */
+public final class WillowTrackerPlayer implements TrackerPlayer {
+
+    private static final int COMMAND_QUEUE_CAPACITY = 1024;
+    private static final long AUTOMATION_GRID_FRAMES = 32L;
+
+    private final EngineConfig config;
+    private final ModuleData module;
+    private final CompiledTimeline timeline;
+    private final CompiledAutomation automation;
+    private final VoicePool voicePool;
+    private final MasterMixer mixer;
+    private final CommandQueue commandQueue;
+    private final CommandQueue.Consumer commandDispatcher;
+
+    private final InstrumentDef[] trackInstruments;
+    private final int[] trackPolyphonyLimits;
+    private final float[] trackCutoffOverrideHz;
+    private final boolean[] trackHasCutoffAutomation;
+    private final float automationSmoothAlpha;
+
+    // Pre-allocated scratch arrays for zero-allocation seek checkpoint replay.
+    private final int[] seekActiveTrack;
+    private final int[] seekActiveNoteId;
+    private final int[] seekActiveMidi;
+    private final float[] seekActiveVel;
+    private final long[] seekActiveFrame;
+    private final int[] seekActiveOrdinal;
+
+    private volatile boolean playing;
+    private volatile boolean finished;
+    private volatile long currentSampleFrame;
+    private volatile long currentMusicalTick;
+
+    private int eventCursor;
+    private long eventDispatchOrdinal;
+    private long loopIteration;
+    private long currentLoopOriginFrame;
+    private long nextLoopBoundaryFrame;
+
+    public WillowTrackerPlayer(ModuleData module, EngineConfig config) {
+        this.module = Objects.requireNonNull(module, "module");
+        this.config = Objects.requireNonNull(config, "config");
+        this.timeline = CompiledTimeline.compile(module, config.sampleRate());
+        this.automation = CompiledAutomation.compile(module.automations(), this.timeline.tempoMap());
+        this.voicePool = new VoicePool(config.maxVoices(), config.sampleRate(), config.masterSeed());
+        this.mixer = new MasterMixer(config, module.buses(), module.tracks());
+        this.commandQueue = new CommandQueue(COMMAND_QUEUE_CAPACITY);
+        this.commandDispatcher = this::applyCommand;
+
+        List<TrackDef> tracks = module.tracks();
+        this.trackInstruments = new InstrumentDef[tracks.size()];
+        this.trackPolyphonyLimits = new int[tracks.size()];
+        this.trackCutoffOverrideHz = new float[tracks.size()];
+        this.trackHasCutoffAutomation = new boolean[tracks.size()];
+        // ~6 ms smoothing constant evaluated on 32-frame grid for click-free automation transitions
+        this.automationSmoothAlpha = 1.0f - (float) Math.exp(-AUTOMATION_GRID_FRAMES / (config.sampleRate() * 0.006));
+        for (int i = 0; i < tracks.size(); i++) {
+            TrackDef track = tracks.get(i);
+            this.trackInstruments[i] = module.instruments().get(track.instrumentId());
+            this.trackPolyphonyLimits[i] = Math.min(track.polyphonyLimit(), config.maxVoices());
+        }
+        for (int lane = 0; lane < automation.laneCount(); lane++) {
+            if (automation.targetType(lane) == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ) {
+                int tIdx = automation.targetIndex(lane);
+                trackHasCutoffAutomation[tIdx] = true;
+                trackCutoffOverrideHz[tIdx] = automation.evaluateAtSongFrame(lane, 0L);
+            }
+        }
+
+        int cap = config.maxVoices();
+        this.seekActiveTrack = new int[cap];
+        this.seekActiveNoteId = new int[cap];
+        this.seekActiveMidi = new int[cap];
+        this.seekActiveVel = new float[cap];
+        this.seekActiveFrame = new long[cap];
+        this.seekActiveOrdinal = new int[cap];
+
+        this.playing = true;
+        this.finished = false;
+        resetSequencerPosition(0L);
+    }
+
+    public WillowTrackerPlayer(ModuleData module) {
+        this(module, EngineConfig.defaults());
+    }
+
+    @Override
+    public void play() {
+        commandQueue.offer(CommandQueue.CMD_PLAY, 0, 0L, 0.0f, 0.0f);
+    }
+
+    @Override
+    public void pause() {
+        commandQueue.offer(CommandQueue.CMD_PAUSE, 0, 0L, 0.0f, 0.0f);
+    }
+
+    @Override
+    public void stop() {
+        commandQueue.offer(CommandQueue.CMD_STOP, 0, 0L, 0.0f, 0.0f);
+    }
+
+    @Override
+    public void seekToTick(long tick) {
+        long clamped = Math.max(0L, tick);
+        commandQueue.offer(CommandQueue.CMD_SEEK_TICK, 0, clamped, 0.0f, 0.0f);
+    }
+
+    @Override
+    public void setBusGain(String busName, float targetGain, float rampMs) {
+        int busIdx = mixer.busIndexByName(busName);
+        if (busIdx < 0) {
+            throw new IllegalArgumentException("Unknown bus name: " + busName);
+        }
+        setBusGain(busIdx, targetGain, rampMs);
+    }
+
+    @Override
+    public void setBusGain(int busIndex, float targetGain, float rampMs) {
+        if (busIndex < 0 || busIndex >= mixer.busCount()) {
+            throw new IllegalArgumentException("Invalid busIndex: " + busIndex);
+        }
+        commandQueue.offer(CommandQueue.CMD_SET_BUS_GAIN, busIndex, 0L, targetGain, rampMs);
+    }
+
+    @Override
+    public int getBusIndex(String busName) {
+        return mixer.busIndexByName(busName);
+    }
+
+    @Override
+    public float getBusGain(int busIndex) {
+        if (busIndex < 0 || busIndex >= mixer.busCount()) {
+            throw new IllegalArgumentException("Invalid busIndex: " + busIndex);
+        }
+        return mixer.busAt(busIndex).currentGain();
+    }
+
+    @Override
+    public boolean isPlaying() {
+        return playing;
+    }
+
+    @Override
+    public boolean isFinished() {
+        return finished;
+    }
+
+    @Override
+    public long getCurrentSampleFrame() {
+        return currentSampleFrame;
+    }
+
+    @Override
+    public long getCurrentTick() {
+        return currentMusicalTick;
+    }
+
+    @Override
+    public int getActiveVoiceCount() {
+        return voicePool.activeCount();
+    }
+
+    @Override
+    public int getSampleRate() {
+        return config.sampleRate();
+    }
+
+    public ModuleData module() {
+        return module;
+    }
+
+    public EngineConfig config() {
+        return config;
+    }
+
+    @Override
+    public void render(float[] left, float[] right, int offset, int frames) {
+        if (left == null || right == null) {
+            throw new IllegalArgumentException("Output buffers must not be null");
+        }
+        if (offset < 0 || frames < 0 || offset + frames > left.length || offset + frames > right.length) {
+            throw new IllegalArgumentException(
+                    "Invalid output range offset=" + offset + ", frames=" + frames);
+        }
+        if (frames == 0) {
+            commandQueue.drain(commandDispatcher);
+            return;
+        }
+
+        // Drain host commands at the start of the render call so commands apply at frame 0.
+        commandQueue.drain(commandDispatcher);
+
+        final int maxBlock = config.internalBlockSize();
+        int remaining = frames;
+        int outPos = offset;
+        while (remaining > 0) {
+            int chunk = Math.min(remaining, maxBlock);
+            renderInternalBlock(left, right, outPos, chunk);
+            outPos += chunk;
+            remaining -= chunk;
+        }
+    }
+
+    private void renderInternalBlock(float[] outLeft, float[] outRight, int outOffset, int frames) {
+        if (!playing) {
+            Arrays.fill(outLeft, outOffset, outOffset + frames, 0.0f);
+            Arrays.fill(outRight, outOffset, outOffset + frames, 0.0f);
+            return;
+        }
+
+        mixer.clearBusBuffers(frames);
+
+        final long blockEndFrame = currentSampleFrame + frames;
+        int subOffset = 0;
+
+        while (subOffset < frames) {
+            // 1. Handle loop wrap before dispatching events at currentSampleFrame.
+            if (timeline.loopEnabled() && currentSampleFrame >= nextLoopBoundaryFrame) {
+                advanceLoopIteration();
+            }
+
+            // 2. Dispatch all timeline events scheduled at or before currentSampleFrame.
+            dispatchEventsAtCurrentFrame();
+
+            // 2b. Evaluate block-size-invariant cross-pattern automation on fixed 32-sample grid.
+            if (automation.laneCount() > 0 && (currentSampleFrame % AUTOMATION_GRID_FRAMES) == 0L) {
+                updateAutomationAtCurrentFrame(false);
+            }
+
+            // 3. Determine exact next split point (next event, next loop wrap, automation grid, or block end).
+            long nextSplit = blockEndFrame;
+            if (automation.laneCount() > 0) {
+                long nextAutoFrame = ((currentSampleFrame / AUTOMATION_GRID_FRAMES) + 1L) * AUTOMATION_GRID_FRAMES;
+                if (nextAutoFrame < nextSplit) {
+                    nextSplit = nextAutoFrame;
+                }
+            }
+            if (timeline.loopEnabled() && nextLoopBoundaryFrame < nextSplit) {
+                nextSplit = nextLoopBoundaryFrame;
+            }
+            long nextEventFrame = peekNextEventFrame();
+            if (nextEventFrame < nextSplit) {
+                nextSplit = nextEventFrame;
+            }
+
+            int subFrames = (int) (nextSplit - currentSampleFrame);
+            if (subFrames <= 0) {
+                // Defensive guard: avoid infinite loop if an event frame somehow lags behind.
+                subFrames = 1;
+            }
+
+            renderActiveVoices(subOffset, subFrames);
+
+            currentSampleFrame += subFrames;
+            subOffset += subFrames;
+        }
+
+        // Process isolated per-bus DSP chains, post-FX bus gain ramps, and master ceiling.
+        mixer.mixBusesToOutput(outLeft, outRight, outOffset, frames);
+
+        // Update observable musical tick and finished state.
+        long songFrameForTick = computeSongFrameForTick(currentSampleFrame);
+        currentMusicalTick = timeline.tempoMap().frameToTick(songFrameForTick);
+
+        if (!timeline.loopEnabled()
+                && currentSampleFrame >= timeline.songEndFrame()
+                && eventCursor >= timeline.eventCount()
+                && voicePool.activeCount() == 0) {
+            finished = true;
+        }
+    }
+
+    private void renderActiveVoices(int subOffset, int subFrames) {
+        final int cap = voicePool.capacity();
+        final int sr = config.sampleRate();
+        for (int i = 0; i < cap; i++) {
+            Voice v = voicePool.voiceAt(i);
+            if (v.isActive()) {
+                int trackIdx = v.trackIndex();
+                BusChannel bus = mixer.busAt(v.busIndex());
+                v.renderAdd(
+                        bus.leftBuffer(),
+                        bus.rightBuffer(),
+                        subOffset,
+                        subFrames,
+                        mixer.trackLeftGain(trackIdx),
+                        mixer.trackRightGain(trackIdx),
+                        trackHasCutoffAutomation[trackIdx] ? trackCutoffOverrideHz[trackIdx] : 0.0f,
+                        sr);
+            }
+        }
+    }
+
+    private long peekNextEventFrame() {
+        int limit = timeline.loopEnabled() ? timeline.loopEndEventIndex() : timeline.eventCount();
+        if (eventCursor >= limit) {
+            return Long.MAX_VALUE;
+        }
+        return mapEventFrame(eventCursor);
+    }
+
+    private void dispatchEventsAtCurrentFrame() {
+        int limit = timeline.loopEnabled() ? timeline.loopEndEventIndex() : timeline.eventCount();
+        while (eventCursor < limit) {
+            long evFrame = mapEventFrame(eventCursor);
+            if (evFrame > currentSampleFrame) {
+                break;
+            }
+            dispatchSingleEvent(eventCursor, eventDispatchOrdinal++);
+            eventCursor++;
+        }
+    }
+
+    private long mapEventFrame(int index) {
+        long baseEventFrame = timeline.eventFrame(index);
+        if (loopIteration == 0L) {
+            return baseEventFrame;
+        }
+        return currentLoopOriginFrame + (baseEventFrame - timeline.loopStartFrame());
+    }
+
+    private void advanceLoopIteration() {
+        // Loop wrap deliberately preserves LFO, voice tails, and per-bus DSP states (ADR-003).
+        loopIteration++;
+        currentLoopOriginFrame = nextLoopBoundaryFrame;
+        nextLoopBoundaryFrame = Math.round(
+                timeline.exactLoopEndFrame() + loopIteration * timeline.exactLoopLengthFrames());
+        eventCursor = timeline.loopStartEventIndex();
+    }
+
+    private long computeSongFrameForTick(long absoluteFrame) {
+        if (!timeline.loopEnabled() || loopIteration == 0L) {
+            return absoluteFrame;
+        }
+        return timeline.loopStartFrame() + (absoluteFrame - currentLoopOriginFrame);
+    }
+
+    private void dispatchSingleEvent(int index, long ordinal) {
+        int trackIdx = timeline.trackIndex(index);
+        byte type = timeline.eventType(index);
+        int noteId = timeline.noteId(index);
+        int midiNote = timeline.midiNote(index);
+        if (type == CompiledTimeline.TYPE_NOTE_ON) {
+            float vel = timeline.velocity(index);
+            int busIdx = mixer.trackBusIndex(trackIdx);
+            voicePool.noteOn(
+                    trackIdx,
+                    busIdx,
+                    trackInstruments[trackIdx],
+                    trackPolyphonyLimits[trackIdx],
+                    noteId,
+                    midiNote,
+                    vel,
+                    ordinal);
+        } else {
+            voicePool.noteOff(trackIdx, noteId, midiNote);
+        }
+    }
+
+    private void applyCommand(byte type, int intArg, long longArg, float floatArg1, float floatArg2) {
+        switch (type) {
+            case CommandQueue.CMD_SET_BUS_GAIN -> {
+                if (intArg >= 0 && intArg < mixer.busCount()) {
+                    mixer.busAt(intArg).setTargetGain(floatArg1, floatArg2);
+                }
+            }
+            case CommandQueue.CMD_PLAY -> {
+                playing = true;
+                finished = false;
+            }
+            case CommandQueue.CMD_PAUSE -> playing = false;
+            case CommandQueue.CMD_STOP -> {
+                playing = false;
+                finished = false;
+                voicePool.reset();
+                mixer.resetEffects();
+                resetSequencerPosition(0L);
+            }
+            case CommandQueue.CMD_SEEK_TICK -> performSeekToTick(longArg);
+            default -> {
+                // Ignore unknown command codes safely.
+            }
+        }
+    }
+
+    private void resetSequencerPosition(long targetFrame) {
+        this.currentSampleFrame = targetFrame;
+        this.currentMusicalTick = timeline.tempoMap().frameToTick(targetFrame);
+        this.eventCursor = timeline.lowerBoundByFrame(targetFrame);
+        this.eventDispatchOrdinal = this.eventCursor;
+        this.loopIteration = 0L;
+        this.currentLoopOriginFrame = 0L;
+        this.nextLoopBoundaryFrame = timeline.loopEnabled() ? timeline.loopEndFrame() : Long.MAX_VALUE;
+        if (automation.laneCount() > 0) {
+            updateAutomationAtCurrentFrame(true);
+        }
+    }
+
+    private void updateAutomationAtCurrentFrame(boolean snapImmediate) {
+        long songFrame = computeSongFrameForTick(currentSampleFrame);
+        for (int lane = 0; lane < automation.laneCount(); lane++) {
+            float target = automation.evaluateAtSongFrame(lane, songFrame);
+            int idx = automation.targetIndex(lane);
+            if (automation.targetType(lane) == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ) {
+                if (snapImmediate || trackCutoffOverrideHz[idx] <= 0.0f) {
+                    trackCutoffOverrideHz[idx] = target;
+                } else {
+                    trackCutoffOverrideHz[idx] += automationSmoothAlpha * (target - trackCutoffOverrideHz[idx]);
+                }
+            } else if (automation.targetType(lane) == AutomationCurve.TargetType.BUS_GAIN) {
+                mixer.busAt(idx).setTargetGain(target, snapImmediate ? 0.0f : 6.0f);
+            }
+        }
+    }
+
+    /**
+     * Deterministic checkpoint replay seek (ADR-003): rebuilds held notes spanning {@code targetTick}
+     * without allocating heap objects or synthesizing skipped samples.
+     */
+    private void performSeekToTick(long targetTick) {
+        voicePool.reset();
+        long targetFrame = timeline.tempoMap().tickToFrame(targetTick);
+        resetSequencerPosition(targetFrame);
+        this.finished = false;
+
+        // Replay timeline [0..eventCursor) into pre-allocated scratch slots to recover sustained notes.
+        int activeCount = 0;
+        final int maxScratch = seekActiveTrack.length;
+        for (int i = 0; i < eventCursor; i++) {
+            byte type = timeline.eventType(i);
+            int track = timeline.trackIndex(i);
+            int noteId = timeline.noteId(i);
+            int midi = timeline.midiNote(i);
+
+            if (type == CompiledTimeline.TYPE_NOTE_ON) {
+                if (activeCount < maxScratch) {
+                    seekActiveTrack[activeCount] = track;
+                    seekActiveNoteId[activeCount] = noteId;
+                    seekActiveMidi[activeCount] = midi;
+                    seekActiveVel[activeCount] = timeline.velocity(i);
+                    seekActiveFrame[activeCount] = timeline.eventFrame(i);
+                    seekActiveOrdinal[activeCount] = i;
+                    activeCount++;
+                }
+            } else {
+                // Remove matching active note
+                for (int j = 0; j < activeCount; j++) {
+                    boolean matches = (noteId > 0)
+                            ? (seekActiveTrack[j] == track && seekActiveNoteId[j] == noteId)
+                            : (seekActiveTrack[j] == track && seekActiveMidi[j] == midi);
+                    if (matches) {
+                        int last = activeCount - 1;
+                        seekActiveTrack[j] = seekActiveTrack[last];
+                        seekActiveNoteId[j] = seekActiveNoteId[last];
+                        seekActiveMidi[j] = seekActiveMidi[last];
+                        seekActiveVel[j] = seekActiveVel[last];
+                        seekActiveFrame[j] = seekActiveFrame[last];
+                        seekActiveOrdinal[j] = seekActiveOrdinal[last];
+                        activeCount--;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Trigger still-held notes and silently fast-forward their envelopes to targetFrame.
+        for (int j = 0; j < activeCount; j++) {
+            int trackIdx = seekActiveTrack[j];
+            int busIdx = mixer.trackBusIndex(trackIdx);
+            Voice v = voicePool.noteOn(
+                    trackIdx,
+                    busIdx,
+                    trackInstruments[trackIdx],
+                    trackPolyphonyLimits[trackIdx],
+                    seekActiveNoteId[j],
+                    seekActiveMidi[j],
+                    seekActiveVel[j],
+                    seekActiveOrdinal[j]);
+            long elapsed = targetFrame - seekActiveFrame[j];
+            if (elapsed > 0L) {
+                v.advanceSilent(elapsed);
+            }
+        }
+    }
+}

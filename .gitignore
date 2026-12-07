@@ -1,0 +1,26 @@
+# Build outputs
+.gradle/
+build/
+out/
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local reference audio / unauthorized external assets (never commit to public repo)
+local-ref/
+*.syx
+*.mp3
+*.flac
+*.wav
+!docs/**/*.wav
