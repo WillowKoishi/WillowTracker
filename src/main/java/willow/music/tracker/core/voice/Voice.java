@@ -273,6 +273,24 @@ public final class Voice {
             float trackRightGain,
             float trackFilterCutoffOverrideHz,
             int sampleRate) {
+        renderAdd(busLeft, busRight, null, offset, frames, trackLeftGain, trackRightGain,
+                trackFilterCutoffOverrideHz, sampleRate);
+    }
+
+    /**
+     * Renders {@code frames} samples and accumulates into {@code busLeft/busRight[offset..offset+frames)}
+     * and optionally into a pre-allocated mono per-track oscilloscope tap {@code trackMonoOut}.
+     */
+    public void renderAdd(
+            float[] busLeft,
+            float[] busRight,
+            float[] trackMonoOut,
+            int offset,
+            int frames,
+            float trackLeftGain,
+            float trackRightGain,
+            float trackFilterCutoffOverrideHz,
+            int sampleRate) {
 
         if (!active) {
             return;
@@ -281,18 +299,18 @@ public final class Voice {
         final InstrumentDef inst = this.instrument;
         switch (inst.synthType()) {
             case FM -> {
-                renderFmAdd(inst, busLeft, busRight, offset, frames, trackLeftGain, trackRightGain, sampleRate);
+                renderFmAdd(inst, busLeft, busRight, trackMonoOut, offset, frames, trackLeftGain, trackRightGain, sampleRate);
                 return;
             }
             case SUBTRACTIVE -> {
                 renderSubtractiveAdd(
-                        inst, busLeft, busRight, offset, frames,
+                        inst, busLeft, busRight, trackMonoOut, offset, frames,
                         trackLeftGain, trackRightGain, trackFilterCutoffOverrideHz, sampleRate);
                 return;
             }
             case SAMPLER -> {
                 renderSamplerAdd(
-                        inst, busLeft, busRight, offset, frames,
+                        inst, busLeft, busRight, trackMonoOut, offset, frames,
                         trackLeftGain, trackRightGain, trackFilterCutoffOverrideHz, sampleRate);
                 return;
             }
@@ -371,8 +389,13 @@ public final class Voice {
             lastOutputSample = sample;
 
             int idx = offset + i;
-            busLeft[idx] += sample * trackLeftGain;
-            busRight[idx] += sample * trackRightGain;
+            float lOut = sample * trackLeftGain;
+            float rOut = sample * trackRightGain;
+            busLeft[idx] += lOut;
+            busRight[idx] += rOut;
+            if (trackMonoOut != null) {
+                trackMonoOut[idx] += 0.5f * (lOut + rOut);
+            }
         }
     }
 
@@ -380,6 +403,7 @@ public final class Voice {
             InstrumentDef inst,
             float[] busLeft,
             float[] busRight,
+            float[] trackMonoOut,
             int offset,
             int frames,
             float trackLeftGain,
@@ -428,8 +452,13 @@ public final class Voice {
             lastOutputSample = sample;
 
             int idx = offset + i;
-            busLeft[idx] += sample * trackLeftGain;
-            busRight[idx] += sample * trackRightGain;
+            float lOut = sample * trackLeftGain;
+            float rOut = sample * trackRightGain;
+            busLeft[idx] += lOut;
+            busRight[idx] += rOut;
+            if (trackMonoOut != null) {
+                trackMonoOut[idx] += 0.5f * (lOut + rOut);
+            }
         }
     }
 
@@ -437,6 +466,7 @@ public final class Voice {
             InstrumentDef inst,
             float[] busLeft,
             float[] busRight,
+            float[] trackMonoOut,
             int offset,
             int frames,
             float trackLeftGain,
@@ -486,8 +516,13 @@ public final class Voice {
             lastOutputSample = sample;
 
             int idx = offset + i;
-            busLeft[idx] += sample * trackLeftGain;
-            busRight[idx] += sample * trackRightGain;
+            float lOut = sample * trackLeftGain;
+            float rOut = sample * trackRightGain;
+            busLeft[idx] += lOut;
+            busRight[idx] += rOut;
+            if (trackMonoOut != null) {
+                trackMonoOut[idx] += 0.5f * (lOut + rOut);
+            }
         }
     }
 
@@ -495,6 +530,7 @@ public final class Voice {
             InstrumentDef inst,
             float[] busLeft,
             float[] busRight,
+            float[] trackMonoOut,
             int offset,
             int frames,
             float trackLeftGain,
@@ -543,8 +579,13 @@ public final class Voice {
             lastOutputSample = 0.5f * (l + r);
 
             int idx = offset + i;
-            busLeft[idx] += l * trackLeftGain;
-            busRight[idx] += r * trackRightGain;
+            float lOut = l * trackLeftGain;
+            float rOut = r * trackRightGain;
+            busLeft[idx] += lOut;
+            busRight[idx] += rOut;
+            if (trackMonoOut != null) {
+                trackMonoOut[idx] += 0.5f * (lOut + rOut);
+            }
         }
     }
 

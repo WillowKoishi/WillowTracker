@@ -35,7 +35,8 @@ import willow.music.tracker.presets.VeridisQuoPresets;
 public final class VeridisQuoArrangementBuilder {
 
     public static final int PPQ = 960;
-    public static final double BPM = 107.0;
+    /** Exact measured tempo of the reference recording (152 bars = 341.25 s + ~3.6 s natural reverb tail ≈ 345 s). */
+    public static final double BPM = 106.90;
     public static final long BAR_TICKS = PPQ * 4L;         // 3840
     public static final long CYCLE_TICKS = BAR_TICKS * 4L; // 15360 (4-bar harmonic cycle)
     public static final long STEP_16 = PPQ / 4L;           // 240
@@ -72,15 +73,15 @@ public final class VeridisQuoArrangementBuilder {
                 .addInstrument(ProceduralPercussion.auxTransition(sampleRate, seed));
 
         // 10 Tracks mapped across 5 isolated buses — natural analog headroom (~-15.2 dBFS RMS, cohesive stereo)
-        mb.addTrack(new TrackDef(0, "FM 长笛主奏", VeridisQuoBusConfig.BUS_MELODY, "vq_fm_flute", 0.68f, -0.06f, 6))
-                .addTrack(new TrackDef(1, "FM 管风琴和弦", VeridisQuoBusConfig.BUS_HARMONY, "vq_fm_pipes", 0.72f, 0.06f, 8))
-                .addTrack(new TrackDef(2, "Minimoog 低音", VeridisQuoBusConfig.BUS_BASS, "vq_analog_bass", 0.45f, 0.0f, 2))
-                .addTrack(new TrackDef(3, "Juno-60 共振琶音", VeridisQuoBusConfig.BUS_MODULATION, "vq_resonant_arp", 1.02f, -0.10f, 6))
-                .addTrack(new TrackDef(4, "Prophet-5 相位铺底", VeridisQuoBusConfig.BUS_MODULATION, "vq_phaser_pad", 0.54f, 0.10f, 8))
-                .addTrack(new TrackDef(5, "复古底鼓 Kick", VeridisQuoBusConfig.BUS_RHYTHM, "vq_kick", 1.36f, 0.0f, 2))
-                .addTrack(new TrackDef(6, "温暖军鼓 Snare", VeridisQuoBusConfig.BUS_RHYTHM, "vq_snare", 0.96f, 0.04f, 4))
-                .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 0.80f, -0.15f, 4))
-                .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.98f, 0.16f, 4))
+        mb.addTrack(new TrackDef(0, "FM 长笛主奏", VeridisQuoBusConfig.BUS_MELODY, "vq_fm_flute", 0.68f, -0.11f, 6))
+                .addTrack(new TrackDef(1, "FM 管风琴和弦", VeridisQuoBusConfig.BUS_HARMONY, "vq_fm_pipes", 0.72f, 0.11f, 8))
+                .addTrack(new TrackDef(2, "Minimoog 低音", VeridisQuoBusConfig.BUS_BASS, "vq_analog_bass", 0.48f, 0.0f, 2))
+                .addTrack(new TrackDef(3, "Juno-60 共振琶音", VeridisQuoBusConfig.BUS_MODULATION, "vq_resonant_arp", 1.08f, -0.17f, 6))
+                .addTrack(new TrackDef(4, "Prophet-5 相位铺底", VeridisQuoBusConfig.BUS_MODULATION, "vq_phaser_pad", 0.40f, 0.17f, 8))
+                .addTrack(new TrackDef(5, "复古底鼓 Kick", VeridisQuoBusConfig.BUS_RHYTHM, "vq_kick", 1.54f, 0.0f, 2))
+                .addTrack(new TrackDef(6, "温暖军鼓 Snare", VeridisQuoBusConfig.BUS_RHYTHM, "vq_snare", 1.08f, 0.07f, 4))
+                .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 0.80f, -0.20f, 4))
+                .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.90f, 0.21f, 4))
                 .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.46f, 0.0f, 2));
 
         // Patterns
@@ -156,41 +157,41 @@ public final class VeridisQuoArrangementBuilder {
 
         // ---- Cross-Pattern Automation Curves ----
 
-        // 1. Juno-60 Resonant Arp Filter Cutoff Sweep (Track 3, logarithmic Hz)
+        // 1. Juno-60 Resonant Arp Filter Cutoff Sweep (Track 3, logarithmic Hz — sparkling liquid motion!)
         mb.addAutomation(AutomationCurve.trackFilterCutoff(3)
-                .log(48 * BAR_TICKS, 480.0f)
-                .log(56 * BAR_TICKS, 920.0f)
-                .log(80 * BAR_TICKS, 1650.0f)
-                .log(88 * BAR_TICKS, 2250.0f)
-                .log(112 * BAR_TICKS, 2400.0f)
-                .log(113 * BAR_TICKS, 980.0f)   // Breakdown starts warm & hypnotic
-                .log(119 * BAR_TICKS, 2600.0f)  // Sweeps wide open into Bar 120 drop!
-                .log(120 * BAR_TICKS, 3100.0f)
-                .log(142 * BAR_TICKS, 2500.0f)
-                .log(152 * BAR_TICKS, 1100.0f)
+                .log(48 * BAR_TICKS, 820.0f)
+                .log(56 * BAR_TICKS, 1480.0f)
+                .log(80 * BAR_TICKS, 2150.0f)
+                .log(88 * BAR_TICKS, 2680.0f)
+                .log(112 * BAR_TICKS, 2800.0f)
+                .log(113 * BAR_TICKS, 1650.0f)  // Breakdown starts sparkling & hypnotic
+                .log(119 * BAR_TICKS, 3600.0f)  // Sweeps brightly open into Bar 120 drop!
+                .log(120 * BAR_TICKS, 2950.0f)
+                .log(142 * BAR_TICKS, 2650.0f)
+                .log(152 * BAR_TICKS, 1450.0f)
                 .build());
 
         // 2. Minimoog Bass Cutoff Warm Opening (Track 2, stays warm & fundamental+2nd-harmonic balanced)
         mb.addAutomation(AutomationCurve.trackFilterCutoff(2)
-                .log(16 * BAR_TICKS, 160.0f)
-                .log(20 * BAR_TICKS, 220.0f)
-                .log(24 * BAR_TICKS, 340.0f)
-                .log(88 * BAR_TICKS, 370.0f)
-                .log(152 * BAR_TICKS, 340.0f)
+                .log(16 * BAR_TICKS, 170.0f)
+                .log(20 * BAR_TICKS, 230.0f)
+                .log(24 * BAR_TICKS, 320.0f)
+                .log(88 * BAR_TICKS, 360.0f)
+                .log(152 * BAR_TICKS, 320.0f)
                 .build());
 
-        // 3. Prophet-5 Pad Filter Motion (Track 4)
+        // 3. Prophet-5 Pad Filter Motion (Track 4 — silky 1–4.5 kHz shimmer for the 8-stage Phaser!)
         mb.addAutomation(AutomationCurve.trackFilterCutoff(4)
-                .log(56 * BAR_TICKS, 1300.0f)
-                .log(72 * BAR_TICKS, 2700.0f)
-                .log(112 * BAR_TICKS, 2600.0f)
-                .log(119 * BAR_TICKS, 4100.0f)  // Lush airy shimmer climb in breakdown!
-                .log(120 * BAR_TICKS, 2900.0f)
-                .log(152 * BAR_TICKS, 1800.0f)
+                .log(56 * BAR_TICKS, 1800.0f)
+                .log(72 * BAR_TICKS, 3200.0f)
+                .log(112 * BAR_TICKS, 3100.0f)
+                .log(119 * BAR_TICKS, 4600.0f)  // Airy jet-stream shimmer climb in breakdown!
+                .log(120 * BAR_TICKS, 3500.0f)
+                .log(152 * BAR_TICKS, 2200.0f)
                 .build());
 
         // 4. Bus 2 (Bass) & Bus 4 (Rhythm): Authentic whisper Bars 16..20, real swell Bars 20..24,
-        // curved outro fade Bars 142..152
+        // reference-matched smooth curved outro fade Bars 142..152 (with natural reverb tail beyond Bar 152)
         mb.addAutomation(AutomationCurve.busGain(2)
                 .linear(0L, 0.0f)
                 .linear(16 * BAR_TICKS, 0.0f)
@@ -199,10 +200,11 @@ public final class VeridisQuoArrangementBuilder {
                 .linear(80 * BAR_TICKS, 1.02f)
                 .linear(88 * BAR_TICKS, 0.96f)
                 .linear(142 * BAR_TICKS, 0.96f)
-                .linear(144 * BAR_TICKS, 0.74f)
-                .linear(146 * BAR_TICKS, 0.42f)
-                .linear(148 * BAR_TICKS, 0.19f)
-                .linear(150 * BAR_TICKS, 0.06f)
+                .linear(144 * BAR_TICKS, 0.78f)
+                .linear(146 * BAR_TICKS, 0.50f)
+                .linear(148 * BAR_TICKS, 0.27f)
+                .linear(150 * BAR_TICKS, 0.095f)
+                .linear(151 * BAR_TICKS, 0.035f)
                 .linear(152 * BAR_TICKS, 0.0f)
                 .build());
 
@@ -210,63 +212,67 @@ public final class VeridisQuoArrangementBuilder {
                 .linear(0L, 0.0f)
                 .linear(16 * BAR_TICKS, 0.0f)
                 .linear(20 * BAR_TICKS, 0.12f)
-                .linear(24 * BAR_TICKS, 0.94f)
+                .linear(24 * BAR_TICKS, 0.96f)
                 .linear(88 * BAR_TICKS, 0.98f)
                 .linear(142 * BAR_TICKS, 0.98f)
-                .linear(144 * BAR_TICKS, 0.75f)
-                .linear(146 * BAR_TICKS, 0.42f)
-                .linear(148 * BAR_TICKS, 0.19f)
-                .linear(150 * BAR_TICKS, 0.06f)
+                .linear(144 * BAR_TICKS, 0.80f)
+                .linear(146 * BAR_TICKS, 0.52f)
+                .linear(148 * BAR_TICKS, 0.28f)
+                .linear(150 * BAR_TICKS, 0.10f)
+                .linear(151 * BAR_TICKS, 0.035f)
                 .linear(152 * BAR_TICKS, 0.0f)
                 .build());
 
-        // 5. Bus 0 (Melody) & Bus 1 (Harmony): Genuine intimate Intro (-25.2 dBFS @ Bars 0..20!),
-        // natural bloom into Full Groove (Bars 20..24), soft pocket (Bars 80..88), curved Outro
+        // 5. Bus 0 (Melody) & Bus 1 (Harmony): Genuine intimate Intro (-25.5 / -24.6 dBFS @ Bars 0..20!),
+        // natural bloom into Full Groove (Bars 20..24), soft pocket (Bars 80..88), smooth Outro with tail
         mb.addAutomation(AutomationCurve.busGain(0)
-                .linear(0L, 0.58f)
-                .linear(8 * BAR_TICKS, 0.60f)
-                .linear(20 * BAR_TICKS, 0.62f)
-                .linear(24 * BAR_TICKS, 0.88f)
-                .linear(88 * BAR_TICKS, 0.92f)
-                .linear(142 * BAR_TICKS, 0.92f)
-                .linear(144 * BAR_TICKS, 0.70f)
-                .linear(146 * BAR_TICKS, 0.40f)
-                .linear(148 * BAR_TICKS, 0.18f)
-                .linear(150 * BAR_TICKS, 0.06f)
-                .linear(152 * BAR_TICKS, 0.0f)
+                .linear(0L, 0.45f)
+                .linear(8 * BAR_TICKS, 0.45f)
+                .linear(20 * BAR_TICKS, 0.48f)
+                .linear(24 * BAR_TICKS, 0.92f)
+                .linear(88 * BAR_TICKS, 0.94f)
+                .linear(142 * BAR_TICKS, 0.94f)
+                .linear(144 * BAR_TICKS, 0.78f)
+                .linear(146 * BAR_TICKS, 0.50f)
+                .linear(148 * BAR_TICKS, 0.27f)
+                .linear(150 * BAR_TICKS, 0.10f)
+                .linear(151 * BAR_TICKS, 0.04f)
+                .linear(152 * BAR_TICKS, 0.016f)
                 .build());
 
         mb.addAutomation(AutomationCurve.busGain(1)
-                .linear(0L, 0.58f)
-                .linear(8 * BAR_TICKS, 0.60f)
-                .linear(20 * BAR_TICKS, 0.62f)
-                .linear(24 * BAR_TICKS, 0.86f)
-                .linear(80 * BAR_TICKS, 0.58f)  // Step back gently during Bars 80..88 deep pocket
-                .linear(88 * BAR_TICKS, 0.88f)
-                .linear(142 * BAR_TICKS, 0.88f)
-                .linear(144 * BAR_TICKS, 0.68f)
-                .linear(146 * BAR_TICKS, 0.38f)
-                .linear(148 * BAR_TICKS, 0.17f)
-                .linear(150 * BAR_TICKS, 0.05f)
-                .linear(152 * BAR_TICKS, 0.0f)
+                .linear(0L, 0.45f)
+                .linear(8 * BAR_TICKS, 0.45f)
+                .linear(20 * BAR_TICKS, 0.48f)
+                .linear(24 * BAR_TICKS, 0.90f)
+                .linear(80 * BAR_TICKS, 0.60f)
+                .linear(88 * BAR_TICKS, 0.92f)
+                .linear(142 * BAR_TICKS, 0.92f)
+                .linear(144 * BAR_TICKS, 0.76f)
+                .linear(146 * BAR_TICKS, 0.49f)
+                .linear(148 * BAR_TICKS, 0.26f)
+                .linear(150 * BAR_TICKS, 0.095f)
+                .linear(151 * BAR_TICKS, 0.035f)
+                .linear(152 * BAR_TICKS, 0.016f)
                 .build());
 
         // 6. Bus 3 (Modulation — Juno Arp + Prophet Pad):
-        // Enters softly at Bar 48, builds warmly, drops into intimate -23.4 dBFS breakdown at Bars 112..120!
+        // Enters warmly at Bar 48, drops into sparkling -21.8 dBFS breakdown at Bars 112..120, natural tail at Bar 152!
         mb.addAutomation(AutomationCurve.busGain(3)
                 .linear(0L, 0.74f)
-                .linear(48 * BAR_TICKS, 0.66f)
-                .linear(64 * BAR_TICKS, 0.94f)
-                .linear(111 * BAR_TICKS, 0.96f)
-                .linear(112 * BAR_TICKS, 0.62f) // Intimate dreamy drop at 04:11 (-23.4 dBFS!)
-                .linear(118 * BAR_TICKS, 0.72f)
-                .linear(120 * BAR_TICKS, 0.98f) // Full euphoric return at 04:29!
-                .linear(142 * BAR_TICKS, 0.98f)
-                .linear(144 * BAR_TICKS, 0.74f)
-                .linear(146 * BAR_TICKS, 0.42f)
-                .linear(148 * BAR_TICKS, 0.19f)
-                .linear(150 * BAR_TICKS, 0.06f)
-                .linear(152 * BAR_TICKS, 0.0f)
+                .linear(48 * BAR_TICKS, 0.74f)
+                .linear(64 * BAR_TICKS, 0.96f)
+                .linear(111 * BAR_TICKS, 0.98f)
+                .linear(112 * BAR_TICKS, 0.74f) // Sparkling dreamy drop at 04:11 (~-22 dBFS!)
+                .linear(118 * BAR_TICKS, 0.84f)
+                .linear(120 * BAR_TICKS, 1.00f) // Full euphoric return at 04:29!
+                .linear(142 * BAR_TICKS, 1.00f)
+                .linear(144 * BAR_TICKS, 0.82f)
+                .linear(146 * BAR_TICKS, 0.53f)
+                .linear(148 * BAR_TICKS, 0.29f)
+                .linear(150 * BAR_TICKS, 0.11f)
+                .linear(151 * BAR_TICKS, 0.042f)
+                .linear(152 * BAR_TICKS, 0.020f)
                 .build());
 
         return mb.build();
@@ -472,8 +478,9 @@ public final class VeridisQuoArrangementBuilder {
 
     private static Pattern buildClosedHatSoft() {
         Pattern.Builder pb = Pattern.builder("hat_closed_soft", BAR_TICKS);
-        for (int step = 0; step < 16; step += 2) {
-            float v = (step % 4 == 2) ? 0.50f : 0.34f;
+        for (int step = 0; step < 16; step++) {
+            // Crisp silky 16th-note groove bounce: accented off-beat 8ths + gentle 16th ghost shimmer
+            float v = (step % 4 == 2) ? 0.68f : ((step % 4 == 0) ? 0.44f : 0.24f);
             pb.addNote(step * STEP_16, STEP_16 / 2, 42, v);
         }
         return pb.build();

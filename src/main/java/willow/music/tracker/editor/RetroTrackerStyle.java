@@ -8,59 +8,96 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Font;
 import java.awt.Graphics;
+import java.awt.GraphicsEnvironment;
 import java.awt.Insets;
+import java.util.Set;
 
 /**
- * 1990s Classic Tracker (FastTracker II / Impulse Tracker / ProTracker) retro hardware palette,
- * 3D pixel-beveled borders, and crisp Chinese + monospace typography.
+ * 1980s/90s Outrun Synthwave × Classic Tracker (FastTracker II / Impulse Tracker) hardware palette,
+ * neon-beveled CRT frames, and unified native CJK+Latin typography (preventing macOS composite glyph drops).
  */
 public final class RetroTrackerStyle {
 
-    // Classic FT2 / Impulse Tracker steel-slate & CRT phosphor palette
-    public static final Color BG_CHASSIS     = new Color(26, 32, 46);
-    public static final Color BG_PANEL       = new Color(34, 42, 60);
-    public static final Color BG_BUTTON      = new Color(46, 57, 82);
-    public static final Color BG_CRT         = new Color(8, 12, 20);
-    public static final Color BG_CRT_ALT     = new Color(13, 19, 31);
-    public static final Color BG_ROW_BEAT    = new Color(18, 28, 46);
-    public static final Color BG_ROW_BAR     = new Color(26, 40, 66);
-    public static final Color BG_PLAYHEAD    = new Color(28, 72, 126);
-    public static final Color BG_CURSOR_NAV  = new Color(46, 98, 158);
-    public static final Color BG_CURSOR_REC  = new Color(145, 36, 46);
+    // Outrun Synthwave midnight-violet hardware chassis & deep obsidian CRT palette
+    public static final Color BG_CHASSIS     = new Color(18, 11, 36);   // #120B24 deep midnight violet
+    public static final Color BG_PANEL       = new Color(27, 17, 54);   // #1B1136 dusk indigo rack
+    public static final Color BG_BUTTON      = new Color(44, 27, 86);   // #2C1B56 electric violet keycap
+    public static final Color BG_CRT         = new Color(8, 3, 19);     // #080313 obsidian-violet CRT glass
+    public static final Color BG_CRT_ALT     = new Color(15, 8, 32);    // #0F0820 recessed dark violet
+    public static final Color BG_ROW_BEAT    = new Color(22, 12, 46);   // #160C2E beat stripe
+    public static final Color BG_ROW_BAR     = new Color(36, 18, 70);   // #241246 bar stripe
+    public static final Color BG_PLAYHEAD    = new Color(68, 20, 108);  // #44146C neon magenta-violet bar
+    public static final Color BG_CURSOR_NAV  = new Color(0, 104, 148);  // electric cyan cursor
+    public static final Color BG_CURSOR_REC  = new Color(168, 24, 92);  // hot synthwave pink rec cursor
 
-    public static final Color BEVEL_LIGHT    = new Color(78, 96, 132);
-    public static final Color BEVEL_DARK     = new Color(11, 15, 24);
-    public static final Color GRID_LINE      = new Color(30, 42, 64);
+    public static final Color BEVEL_LIGHT    = new Color(122, 70, 188); // #7A46BC glowing violet rim
+    public static final Color BEVEL_DARK     = new Color(8, 4, 18);     // deep shadow rim
+    public static final Color GRID_LINE      = new Color(48, 28, 88);   // #301C58 retro violet grid
+    public static final Color GRID_GLOW      = new Color(92, 42, 152);  // subtle CRT horizon grid
 
-    public static final Color TEXT_BRIGHT    = new Color(235, 244, 255);
-    public static final Color TEXT_DIM       = new Color(142, 162, 196);
-    public static final Color TEXT_EMPTY     = new Color(46, 60, 88);
-    public static final Color COL_ROW_NUM    = new Color(130, 154, 194);
-    public static final Color COL_ROW_BAR    = new Color(248, 212, 98);
-    public static final Color COL_NOTE       = new Color(156, 232, 255);
-    public static final Color COL_NOTE_OFF   = new Color(244, 114, 142);
-    public static final Color COL_INST       = new Color(246, 186, 66);
-    public static final Color COL_VOL        = new Color(78, 230, 148);
-    public static final Color COL_SCOPE_L    = new Color(72, 240, 160);
-    public static final Color COL_SCOPE_R    = new Color(68, 204, 252);
-    public static final Color COL_ACCENT_RED = new Color(238, 86, 98);
+    public static final Color TEXT_BRIGHT    = new Color(244, 240, 255);
+    public static final Color TEXT_DIM       = new Color(168, 148, 212);
+    public static final Color TEXT_EMPTY     = new Color(64, 46, 104);
+    public static final Color COL_ROW_NUM    = new Color(154, 134, 208);
+    public static final Color COL_ROW_BAR    = new Color(255, 209, 102); // #FFD166 sunset gold
+    public static final Color COL_NOTE       = new Color(0, 240, 255);   // #00F0FF laser cyan
+    public static final Color COL_NOTE_OFF   = new Color(255, 46, 151);  // #FF2E97 hot synthwave pink
+    public static final Color COL_INST       = new Color(255, 184, 48);  // #FFB830 outrun amber
+    public static final Color COL_VOL        = new Color(42, 245, 152);  // #2AF598 hyper mint
+    public static final Color COL_SCOPE_L    = new Color(0, 240, 255);   // laser cyan L trace
+    public static final Color COL_SCOPE_R    = new Color(255, 46, 151);  // hot magenta R trace
+    public static final Color COL_ACCENT_RED = new Color(255, 46, 151);  // hot synthwave pink
 
     public static final Color[] BUS_COLORS = {
-            new Color(64, 196, 255),  // melody 旋律
-            new Color(176, 134, 255), // harmony 和弦
-            new Color(252, 156, 68),  // bass 低音
-            new Color(52, 224, 196),  // modulation 调制
-            new Color(246, 118, 178)  // rhythm 节奏
+            new Color(0, 240, 255),   // melody 旋律 — laser cyan
+            new Color(199, 125, 255), // harmony 和弦 — neon orchid
+            new Color(255, 159, 28),  // bass 低音 — sunset orange
+            new Color(42, 245, 152),  // modulation 调制 — hyper mint
+            new Color(255, 46, 151)   // rhythm 节奏 — hot synthwave pink
     };
 
-    public static final Font FONT_UI = new Font(Font.SANS_SERIF, Font.PLAIN, 12);
-    public static final Font FONT_UI_BOLD = new Font(Font.SANS_SERIF, Font.BOLD, 12);
-    public static final Font FONT_UI_SMALL = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
-    public static final Font FONT_MONO = new Font(Font.MONOSPACED, Font.BOLD, 13);
-    public static final Font FONT_MONO_SM = new Font(Font.MONOSPACED, Font.BOLD, 11);
-    public static final Font FONT_TITLE = new Font(Font.SANS_SERIF, Font.BOLD, 13);
+    private static final String CJK_FAMILY = resolveFontFamily(
+            new String[]{"PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei", "Noto Sans CJK SC"},
+            Font.SANS_SERIF);
+    private static final String MONO_ASCII_FAMILY = resolveFontFamily(
+            new String[]{"Menlo", "SF Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono"},
+            Font.MONOSPACED);
+
+    // Unified CJK+Latin physical fonts (prevents mixed-script composite fallback glyph eviction on macOS!)
+    public static final Font FONT_UI       = new Font(CJK_FAMILY, Font.PLAIN, 12);
+    public static final Font FONT_UI_BOLD  = new Font(CJK_FAMILY, Font.BOLD, 12);
+    public static final Font FONT_UI_SMALL = new Font(CJK_FAMILY, Font.PLAIN, 11);
+    public static final Font FONT_UI_MICRO = new Font(CJK_FAMILY, Font.BOLD, 10);
+    public static final Font FONT_TITLE    = new Font(CJK_FAMILY, Font.BOLD, 13);
+
+    // Pure-ASCII monospace for tracker note cells (C-5, 01, 78, 00..3F)
+    public static final Font FONT_MONO     = new Font(MONO_ASCII_FAMILY, Font.BOLD, 13);
+    public static final Font FONT_MONO_SM  = new Font(CJK_FAMILY, Font.PLAIN, 11);
+    public static final Font FONT_MONO_ASCII_SM = new Font(MONO_ASCII_FAMILY, Font.BOLD, 11);
 
     private RetroTrackerStyle() {
+    }
+
+    public static String resolveCjkFamily() {
+        return CJK_FAMILY;
+    }
+
+    public static String resolveMonoFamily() {
+        return MONO_ASCII_FAMILY;
+    }
+
+    private static String resolveFontFamily(String[] preferred, String fallback) {
+        try {
+            Set<String> available = Set.of(
+                    GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+            for (String candidate : preferred) {
+                if (available.contains(candidate)) {
+                    return candidate;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
     }
 
     public static Color busColor(String busName) {
@@ -106,29 +143,35 @@ public final class RetroTrackerStyle {
         b.setBackground(tint != null ? tint : BG_BUTTON);
         b.setOpaque(true);
         b.setFocusPainted(false);
-        b.setMargin(new Insets(2, 6, 2, 6));
-        b.setBorder(BorderFactory.createCompoundBorder(raisedBevel(), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+        b.setMargin(new Insets(2, 4, 2, 4));
+        b.setBorder(BorderFactory.createCompoundBorder(raisedBevel(), BorderFactory.createEmptyBorder(2, 5, 2, 5)));
         return b;
     }
 
     public static JToggleButton retroToggle(String text, Color activeColor) {
-        JToggleButton b = new JToggleButton(text);
+        JToggleButton b = new JToggleButton(text) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                g.setColor(isSelected() ? activeColor : BG_BUTTON);
+                g.fillRect(0, 0, getWidth(), getHeight());
+                super.paintComponent(g);
+            }
+        };
         b.setFont(FONT_UI_BOLD);
         b.setForeground(TEXT_BRIGHT);
         b.setBackground(BG_BUTTON);
-        b.setOpaque(true);
+        b.setOpaque(false);
+        b.setContentAreaFilled(false);
         b.setFocusPainted(false);
-        b.setMargin(new Insets(2, 6, 2, 6));
-        b.setBorder(BorderFactory.createCompoundBorder(raisedBevel(), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+        b.setMargin(new Insets(2, 4, 2, 4));
+        b.setBorder(BorderFactory.createCompoundBorder(raisedBevel(), BorderFactory.createEmptyBorder(2, 5, 2, 5)));
         b.addChangeListener(e -> {
             if (b.isSelected()) {
-                b.setBackground(activeColor);
                 b.setForeground(Color.BLACK);
-                b.setBorder(BorderFactory.createCompoundBorder(sunkenBevel(), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+                b.setBorder(BorderFactory.createCompoundBorder(sunkenBevel(), BorderFactory.createEmptyBorder(2, 5, 2, 5)));
             } else {
-                b.setBackground(BG_BUTTON);
                 b.setForeground(TEXT_BRIGHT);
-                b.setBorder(BorderFactory.createCompoundBorder(raisedBevel(), BorderFactory.createEmptyBorder(2, 6, 2, 6)));
+                b.setBorder(BorderFactory.createCompoundBorder(raisedBevel(), BorderFactory.createEmptyBorder(2, 5, 2, 5)));
             }
         });
         return b;

@@ -28,7 +28,8 @@ public final class VeridisQuoFaithfulDemoMain {
         Files.write(wtkPath, wtk);
         System.out.printf("Saved %s (%d bytes / %.2f KiB)%n", wtkPath, wtk.length, wtk.length / 1024.0);
 
-        double songSec = (mod.lengthTicks() / (double) mod.ppq()) * (60.0 / VeridisQuoArrangementBuilder.BPM) + 2.0;
+        // 152 bars @ 106.90 BPM = 341.25 s + 3.8 s natural reverb/delay decay tail (~345.05 s, matches original 345.19 s!)
+        double songSec = (mod.lengthTicks() / (double) mod.ppq()) * (60.0 / VeridisQuoArrangementBuilder.BPM) + 3.8;
         renderWav(mod, cfg, null, songSec, outDir.resolve("veridis_quo_faithful_mix.wav"));
 
         if (exportStems) {

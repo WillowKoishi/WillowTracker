@@ -77,12 +77,12 @@ public final class TrackerConsolePanel extends JPanel {
     private final List<JToggleButton> busMuteBtns = new ArrayList<>();
     private final List<JSlider> busSliders = new ArrayList<>();
 
-    // Right: Instrument list + view tabs
+    // Right: Instrument list + view tabs (crisp BMP symbols — zero unsupported color emojis!)
     private final DefaultListModel<String> instListModel = new DefaultListModel<>();
     private final JList<String> instList = new JList<>(instListModel);
-    private final JToggleButton viewMatrixBtn = RetroTrackerStyle.retroToggle("▦ 步进矩阵", RetroTrackerStyle.COL_NOTE);
-    private final JToggleButton viewSynthBtn = RetroTrackerStyle.retroToggle("🎛 音色合成器", RetroTrackerStyle.COL_INST);
-    private final JToggleButton viewAutoBtn = RetroTrackerStyle.retroToggle("📈 自动化曲线", RetroTrackerStyle.COL_VOL);
+    private final JToggleButton viewMatrixBtn = RetroTrackerStyle.retroToggle("■ 步进矩阵", RetroTrackerStyle.COL_NOTE);
+    private final JToggleButton viewSynthBtn = RetroTrackerStyle.retroToggle("◆ 音色合成器", RetroTrackerStyle.COL_INST);
+    private final JToggleButton viewAutoBtn = RetroTrackerStyle.retroToggle("▲ 自动化曲线", RetroTrackerStyle.COL_VOL);
 
     private boolean suppressSelectionEvents = false;
 
@@ -131,10 +131,10 @@ public final class TrackerConsolePanel extends JPanel {
                 RetroTrackerStyle.raisedBevel(),
                 BorderFactory.createEmptyBorder(4, 5, 4, 5)));
 
-        // Left sub-pane: Order List
+        // Left sub-pane: Order List (widened so full Chinese section names fit with zero horizontal scroll clipping)
         JPanel orderPane = new JPanel(new BorderLayout(0, 3));
         orderPane.setBackground(RetroTrackerStyle.BG_PANEL);
-        orderPane.setPreferredSize(new Dimension(190, 180));
+        orderPane.setPreferredSize(new Dimension(218, 180));
         JLabel ordTitle = sectionLabel("乐段序列 (点击跳转)");
         orderPane.add(ordTitle, BorderLayout.NORTH);
 
@@ -142,7 +142,7 @@ public final class TrackerConsolePanel extends JPanel {
         orderList.setForeground(RetroTrackerStyle.COL_NOTE);
         orderList.setSelectionBackground(RetroTrackerStyle.BG_PLAYHEAD);
         orderList.setSelectionForeground(RetroTrackerStyle.COL_ROW_BAR);
-        orderList.setFont(RetroTrackerStyle.FONT_MONO_SM);
+        orderList.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         orderList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         orderList.addListSelectionListener(e -> {
             if (e.getValueIsAdjusting() || suppressSelectionEvents) return;
@@ -152,7 +152,9 @@ public final class TrackerConsolePanel extends JPanel {
                 matrix.requestFocusInWindow();
             }
         });
-        JScrollPane sp = new JScrollPane(orderList);
+        JScrollPane sp = new JScrollPane(orderList,
+                JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         sp.setBorder(RetroTrackerStyle.sunkenBevel());
         orderPane.add(sp, BorderLayout.CENTER);
         p.add(orderPane, BorderLayout.WEST);
@@ -291,8 +293,8 @@ public final class TrackerConsolePanel extends JPanel {
         instList.setBackground(RetroTrackerStyle.BG_CRT);
         instList.setForeground(RetroTrackerStyle.COL_INST);
         instList.setSelectionBackground(RetroTrackerStyle.BG_PLAYHEAD);
-        instList.setSelectionForeground(Color.WHITE);
-        instList.setFont(RetroTrackerStyle.FONT_MONO_SM);
+        instList.setSelectionForeground(RetroTrackerStyle.COL_NOTE);
+        instList.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         instList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         instList.addMouseListener(new MouseAdapter() {
             @Override
@@ -409,7 +411,9 @@ public final class TrackerConsolePanel extends JPanel {
     }
 
     private void syncCounters() {
-        bpmValLbl.setText(String.format("%.0f", model.bpm()));
+        double curBpm = model.bpm();
+        boolean isWhole = Math.abs(curBpm - Math.rint(curBpm)) < 0.01;
+        bpmValLbl.setText(isWhole ? String.format("%.0f", curBpm) : String.format("%.1f", curBpm));
         octValLbl.setText(String.valueOf(matrix.editOctave()));
         stepValLbl.setText(String.valueOf(matrix.editStep()));
         long barTicks = Math.max(1L, model.ppq() * 4L);
@@ -616,14 +620,14 @@ public final class TrackerConsolePanel extends JPanel {
             g2.setColor(RetroTrackerStyle.TEXT_DIM);
             g2.drawString(peakTxt, Math.max(92, w - 6 - fm.stringWidth(peakTxt)), 14);
 
-            // Row 2: Mini scrolling CRT DSP-Load Sparkline (middle area)
+            // Row 2: Mini scrolling Synthwave CRT DSP-Load Sparkline (middle area)
             int gx = 6;
             int gy = 18;
             int gw = Math.max(40, w - 12);
             int gh = Math.max(20, h - 54);
-            g2.setColor(new Color(10, 18, 28));
+            g2.setColor(new Color(14, 6, 30));
             g2.fillRect(gx, gy, gw, gh);
-            g2.setColor(new Color(22, 36, 54));
+            g2.setColor(RetroTrackerStyle.GRID_LINE);
             g2.drawRect(gx, gy, gw, gh);
             int midY = gy + gh / 2;
             g2.drawLine(gx + 1, midY, gx + gw - 1, midY);
@@ -633,21 +637,24 @@ public final class TrackerConsolePanel extends JPanel {
             for (float v : cpuHist) {
                 if (v > maxScale) maxScale = Math.min(100.0f, Math.max(50.0f, v * 1.2f));
             }
-            g2.setStroke(new BasicStroke(1.3f));
             int prevX = gx + 1;
             int prevY = gy + gh - 2 - Math.round(Math.min(1.0f, cpuHist[0] / maxScale) * (gh - 4));
             for (int i = 1; i < cpuHist.length; i++) {
                 int x = gx + 1 + (i * (gw - 2)) / (cpuHist.length - 1);
                 int y = gy + gh - 2 - Math.round(Math.min(1.0f, cpuHist[i] / maxScale) * (gh - 4));
-                g2.setColor(new Color(loadCol.getRed(), loadCol.getGreen(), loadCol.getBlue(), 45));
+                g2.setColor(new Color(loadCol.getRed(), loadCol.getGreen(), loadCol.getBlue(), 52));
                 g2.drawLine(x, y, x, gy + gh - 1);
+                g2.setStroke(new BasicStroke(2.6f));
+                g2.setColor(new Color(loadCol.getRed(), loadCol.getGreen(), loadCol.getBlue(), 85));
+                g2.drawLine(prevX, prevY, x, y);
+                g2.setStroke(new BasicStroke(1.3f));
                 g2.setColor(loadCol);
                 g2.drawLine(prevX, prevY, x, y);
                 prevX = x;
                 prevY = y;
             }
             String scaleTxt = String.format("%.0f%%", maxScale);
-            g2.setColor(new Color(100, 125, 150));
+            g2.setColor(RetroTrackerStyle.TEXT_DIM);
             g2.drawString(scaleTxt, gx + gw - 3 - fm.stringWidth(scaleTxt), gy + 11);
 
             // Row 3 & 4: Compact crisp telemetry readouts (render time, xruns, voices, heap/alloc)
@@ -697,20 +704,19 @@ public final class TrackerConsolePanel extends JPanel {
             int scopeW = Math.max(40, w - vuW - 8);
             int halfH = h / 2;
 
-            // Subtle CRT graticule
-            g2.setColor(new Color(18, 30, 48));
+            // Subtle Synthwave violet CRT graticule
+            g2.setColor(new Color(34, 16, 62));
             g2.drawLine(4, halfH / 2, scopeW, halfH / 2);
             g2.drawLine(4, halfH + halfH / 2, scopeW, halfH + halfH / 2);
             for (int gx = 4; gx < scopeW; gx += 32) {
                 g2.drawLine(gx, 2, gx, h - 2);
             }
-            g2.setColor(RetroTrackerStyle.GRID_LINE);
+            g2.setColor(RetroTrackerStyle.GRID_GLOW);
             g2.drawLine(4, halfH, scopeW, halfH);
 
             model.copyOscilloscopeSnapshot(scopeL, scopeR);
 
-            // L waveform (phosphor green) & R waveform (phosphor cyan)
-            g2.setStroke(new BasicStroke(1.4f));
+            // L waveform (laser cyan neon glow) & R waveform (hot synthwave magenta neon glow)
             drawTrace(g2, scopeL, 4, scopeW - 6, halfH / 2, halfH * 0.42f, RetroTrackerStyle.COL_SCOPE_L);
             drawTrace(g2, scopeR, 4, scopeW - 6, halfH + halfH / 2, halfH * 0.42f, RetroTrackerStyle.COL_SCOPE_R);
 
@@ -737,16 +743,20 @@ public final class TrackerConsolePanel extends JPanel {
         }
 
         private void drawTrace(Graphics2D g2, float[] buf, int x0, int width, int cy, float amp, Color col) {
-            g2.setColor(col);
             int n = buf.length;
-            int prevX = x0;
-            int prevY = cy - Math.round(Math.max(-1.0f, Math.min(1.0f, buf[0])) * amp);
-            for (int i = 1; i < n; i++) {
-                int x = x0 + (i * width) / (n - 1);
-                int y = cy - Math.round(Math.max(-1.0f, Math.min(1.0f, buf[i])) * amp);
-                g2.drawLine(prevX, prevY, x, y);
-                prevX = x;
-                prevY = y;
+            Color glow = new Color(col.getRed(), col.getGreen(), col.getBlue(), 70);
+            for (int pass = 0; pass < 2; pass++) {
+                g2.setStroke(new BasicStroke(pass == 0 ? 3.2f : 1.4f));
+                g2.setColor(pass == 0 ? glow : col);
+                int prevX = x0;
+                int prevY = cy - Math.round(Math.max(-1.0f, Math.min(1.0f, buf[0])) * amp);
+                for (int i = 1; i < n; i++) {
+                    int x = x0 + (i * width) / (n - 1);
+                    int y = cy - Math.round(Math.max(-1.0f, Math.min(1.0f, buf[i])) * amp);
+                    g2.drawLine(prevX, prevY, x, y);
+                    prevX = x;
+                    prevY = y;
+                }
             }
         }
 

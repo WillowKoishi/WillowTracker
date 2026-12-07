@@ -76,6 +76,7 @@ public final class EditorProjectModel {
         private static final int CPU_HIST_SIZE = 64;
         private static final com.sun.management.ThreadMXBean THREAD_ALLOC_BEAN = resolveAllocBean();
 
+        private final WillowTrackerPlayer rawPlayer;
         private final TrackerPlayer delegate;
         private final float[] scopeL = new float[SCOPE_SIZE];
         private final float[] scopeR = new float[SCOPE_SIZE];
@@ -103,8 +104,13 @@ public final class EditorProjectModel {
             return null;
         }
 
-        MeteredPlayerProxy(TrackerPlayer delegate) {
+        MeteredPlayerProxy(WillowTrackerPlayer delegate) {
+            this.rawPlayer = delegate;
             this.delegate = delegate;
+        }
+
+        float copyTrackWaveform(int trackIndex, float[] dst) {
+            return rawPlayer.copyTrackWaveform(trackIndex, dst);
         }
 
         @Override
@@ -393,6 +399,7 @@ public final class EditorProjectModel {
     private void rebuildPlayerAtTick(long tick, boolean playing) {
         ModuleData snap = toModuleData();
         WillowTrackerPlayer raw = new WillowTrackerPlayer(snap, config);
+        raw.setTrackScopesEnabled(true);
         if (!playing) {
             raw.pause();
         }
@@ -477,6 +484,15 @@ public final class EditorProjectModel {
             java.util.Arrays.fill(outL, 0.0f);
             java.util.Arrays.fill(outR, 0.0f);
         }
+    }
+
+    public float copyTrackWaveformSnapshot(int trackIndex, float[] out) {
+        MeteredPlayerProxy lp = this.livePlayer;
+        if (lp != null && playbackRunning) {
+            return lp.copyTrackWaveform(trackIndex, out);
+        }
+        java.util.Arrays.fill(out, 0.0f);
+        return 0.0f;
     }
 
     public void copyCpuHistorySnapshot(float[] outHist) {
@@ -716,7 +732,7 @@ public final class EditorProjectModel {
         ModuleData bounce = nonLoop.build();
 
         WillowTrackerPlayer offline = new WillowTrackerPlayer(bounce, config);
-        double sec = (bounce.lengthTicks() / (double) bounce.ppq()) * (60.0 / bpm) + 1.8;
+        double sec = (bounce.lengthTicks() / (double) bounce.ppq()) * (60.0 / bpm) + 3.8;
         int totalFrames = (int) Math.ceil(sec * config.sampleRate());
         float[] l = new float[totalFrames];
         float[] r = new float[totalFrames];

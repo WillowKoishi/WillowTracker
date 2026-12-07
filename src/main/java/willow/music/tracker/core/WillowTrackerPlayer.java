@@ -28,6 +28,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
 
     private static final int COMMAND_QUEUE_CAPACITY = 1024;
     private static final long AUTOMATION_GRID_FRAMES = 32L;
+    public static final int TRACK_SCOPE_SIZE = 128;
 
     private final EngineConfig config;
     private final ModuleData module;
@@ -43,6 +44,13 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     private final float[] trackCutoffOverrideHz;
     private final boolean[] trackHasCutoffAutomation;
     private final float automationSmoothAlpha;
+
+    // Pre-allocated zero-allocation per-track oscilloscope ring buffers (enabled on demand by GUI)
+    private final float[][] trackMonoScratch;
+    private final float[][] trackScopeRing;
+    private final float[] trackPeakLevels;
+    private volatile int trackScopeWritePos;
+    private volatile boolean trackScopesEnabled;
 
     // Pre-allocated scratch arrays for zero-allocation seek checkpoint replay.
     private final int[] seekActiveTrack;
@@ -78,6 +86,9 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         this.trackPolyphonyLimits = new int[tracks.size()];
         this.trackCutoffOverrideHz = new float[tracks.size()];
         this.trackHasCutoffAutomation = new boolean[tracks.size()];
+        this.trackMonoScratch = new float[tracks.size()][config.internalBlockSize()];
+        this.trackScopeRing = new float[tracks.size()][TRACK_SCOPE_SIZE];
+        this.trackPeakLevels = new float[tracks.size()];
         // ~6 ms smoothing constant evaluated on 32-frame grid for click-free automation transitions
         this.automationSmoothAlpha = 1.0f - (float) Math.exp(-AUTOMATION_GRID_FRAMES / (config.sampleRate() * 0.006));
         for (int i = 0; i < tracks.size(); i++) {
@@ -206,6 +217,31 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         return commandQueue.droppedCount();
     }
 
+    /**
+     * Enables or disables zero-allocation per-track waveform capture for GUI channel oscilloscopes.
+     */
+    public void setTrackScopesEnabled(boolean enabled) {
+        this.trackScopesEnabled = enabled;
+    }
+
+    /**
+     * Copies the latest per-track waveform ring buffer into {@code dst} (lock-free, zero allocation).
+     *
+     * @return smoothed live peak amplitude for the track in [0, 1+]
+     */
+    public float copyTrackWaveform(int trackIndex, float[] dst) {
+        if (dst == null || dst.length == 0 || trackIndex < 0 || trackIndex >= trackScopeRing.length) {
+            return 0.0f;
+        }
+        float[] ring = trackScopeRing[trackIndex];
+        int n = Math.min(dst.length, TRACK_SCOPE_SIZE);
+        int start = (trackScopeWritePos - n) & (TRACK_SCOPE_SIZE - 1);
+        for (int i = 0; i < n; i++) {
+            dst[i] = ring[(start + i) & (TRACK_SCOPE_SIZE - 1)];
+        }
+        return trackPeakLevels[trackIndex];
+    }
+
     @Override
     public void render(float[] left, float[] right, int offset, int frames) {
         if (left == null || right == null) {
@@ -242,6 +278,12 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         }
 
         mixer.clearBusBuffers(frames);
+        final boolean captureScopes = this.trackScopesEnabled;
+        if (captureScopes) {
+            for (int t = 0; t < trackMonoScratch.length; t++) {
+                Arrays.fill(trackMonoScratch[t], 0, frames, 0.0f);
+            }
+        }
 
         final long blockEndFrame = currentSampleFrame + frames;
         int subOffset = 0;
@@ -291,6 +333,28 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         // Process isolated per-bus DSP chains, post-FX bus gain ramps, and master ceiling.
         mixer.mixBusesToOutput(outLeft, outRight, outOffset, frames);
 
+        // Lock-free zero-allocation per-track waveform capture (decimated 4:1 -> ~10.7 ms crisp oscilloscope window)
+        if (captureScopes) {
+            int wp = trackScopeWritePos;
+            int steps = (frames + 3) >> 2;
+            for (int t = 0; t < trackMonoScratch.length; t++) {
+                float busGain = mixer.busAt(mixer.trackBusIndex(t)).currentGain();
+                float[] src = trackMonoScratch[t];
+                float[] ring = trackScopeRing[t];
+                float maxAbs = 0.0f;
+                int localWp = wp;
+                for (int i = 0; i < frames; i += 4) {
+                    float v = (busGain == 0.0f) ? 0.0f : (src[i] * busGain);
+                    float av = Math.abs(v);
+                    if (av > maxAbs) maxAbs = av;
+                    ring[localWp] = v;
+                    localWp = (localWp + 1) & (TRACK_SCOPE_SIZE - 1);
+                }
+                trackPeakLevels[t] = Math.max(maxAbs, trackPeakLevels[t] * 0.82f);
+            }
+            trackScopeWritePos = (wp + steps) & (TRACK_SCOPE_SIZE - 1);
+        }
+
         // Update observable musical tick and finished state.
         long songFrameForTick = computeSongFrameForTick(currentSampleFrame);
         currentMusicalTick = timeline.tempoMap().frameToTick(songFrameForTick);
@@ -306,6 +370,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     private void renderActiveVoices(int subOffset, int subFrames) {
         final int cap = voicePool.capacity();
         final int sr = config.sampleRate();
+        final boolean captureScopes = this.trackScopesEnabled;
         for (int i = 0; i < cap; i++) {
             Voice v = voicePool.voiceAt(i);
             if (v.isActive()) {
@@ -314,6 +379,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                 v.renderAdd(
                         bus.leftBuffer(),
                         bus.rightBuffer(),
+                        captureScopes ? trackMonoScratch[trackIdx] : null,
                         subOffset,
                         subFrames,
                         mixer.trackLeftGain(trackIdx),

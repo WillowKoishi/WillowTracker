@@ -284,7 +284,7 @@ class CoreCorrectnessAndStemIsolationTest {
         assertTrue(climax.lrCorr >= 0.85 && climax.lrCorr <= 0.95,
                 "Climax L/R stereo correlation must stay cohesive in [0.85, 0.95], got " + climax.lrCorr);
 
-        // P0 Spectral balance guards (catches old 8.5% 60-120 Hz deficit and 25.6% 250-500 Hz mud!)
+        // P0/Round-3 Spectral balance & synthesis brightness guards
         assertTrue(groove.bandPct[0] >= 26.0 && groove.bandPct[0] <= 46.0,
                 "Groove 20-60 Hz sub foundation out of range: " + groove.bandPct[0] + "%");
         assertTrue(groove.bandPct[1] >= 13.0 && groove.bandPct[1] <= 27.0,
@@ -293,8 +293,15 @@ class CoreCorrectnessAndStemIsolationTest {
                 "Groove 250-500 Hz low-mid mud too high: " + groove.bandPct[3] + "%");
         assertTrue(climax.bandPct[3] <= 19.5,
                 "Climax 250-500 Hz low-mid mud too high: " + climax.bandPct[3] + "%");
-        assertTrue(climax.bandPct[5] >= 1.6,
-                "Climax 1-2 kHz upper-mid warmth too thin: " + climax.bandPct[5] + "%");
+        double climax1kTo4k = climax.bandPct[5] + climax.bandPct[6];
+        assertTrue(climax1kTo4k >= 3.0,
+                "Climax 1-4 kHz upper-mid synthesis harmonics too dark: " + climax1kTo4k + "%");
+        assertTrue(climax.bandPct[7] >= 0.14,
+                "Climax 4-8 kHz air/sparkle too thin: " + climax.bandPct[7] + "%");
+        assertTrue(intro.centroidMagHz >= 650.0,
+                "Intro FM Flute/Pipes centroid too dark: " + intro.centroidMagHz + " Hz");
+        assertTrue(climax.centroidMagHz >= 1350.0,
+                "Climax spectral centroid too dark: " + climax.centroidMagHz + " Hz");
 
         // Intro pedal bass (D2/G2/A2/F2/E2) & Breakdown Arp low body (60-120 Hz)
         assertTrue(intro.bandPct[1] >= 8.0,
@@ -303,7 +310,47 @@ class CoreCorrectnessAndStemIsolationTest {
                 "4:11-4:29 Breakdown Juno-60 Arp must retain 60-120 Hz foundation, got " + breakdown.bandPct[1] + "%");
     }
 
-    private record SectionStats(double rmsDb, double peakDb, double crestDb, double lrCorr, double[] bandPct) {
+    @Test
+    void perTrackWaveformScopeCaptureIsZeroAllocationAndReflectsBusMute() {
+        int sr = 48_000;
+        EngineConfig cfg = EngineConfig.builder().sampleRate(sr).internalBlockSize(256).build();
+        ModuleData mod = VeridisQuoArrangementBuilder.buildFullArrangement(sr, cfg.masterSeed(), false);
+        WillowTrackerPlayer player = new WillowTrackerPlayer(mod, cfg);
+        player.setTrackScopesEnabled(true);
+        player.seekToTick(92L * VeridisQuoArrangementBuilder.BAR_TICKS);
+
+        float[] l = new float[256], r = new float[256];
+        float[] wave = new float[WillowTrackerPlayer.TRACK_SCOPE_SIZE];
+        // Warmup JIT thoroughly before zero-allocation assertion
+        for (int i = 0; i < 200; i++) {
+            player.render(l, r, 0, 256);
+        }
+
+        // Verify zero steady-state allocation while track scopes are actively capturing
+        ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long allocBefore = bean.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 64; i++) {
+            player.render(l, r, 0, 256);
+        }
+        long allocAfter = bean.getCurrentThreadAllocatedBytes();
+        assertEquals(0L, allocAfter - allocBefore, "Track waveform scope capture must allocate 0 bytes");
+
+        // Active track 3 (Juno-60 Arp) must have live waveform energy
+        float arpPeak = player.copyTrackWaveform(3, wave);
+        assertTrue(arpPeak > 0.02f, "Active Juno-60 Arp track scope should show live signal, peak=" + arpPeak);
+
+        // Immediately mute Modulation bus (index 3) -> track 3 waveform must settle to strictly 0.0f
+        player.setBusGain(3, 0.0f, 0.0f);
+        for (int i = 0; i < 64; i++) {
+            player.render(l, r, 0, 256);
+        }
+        player.copyTrackWaveform(3, wave);
+        for (float sample : wave) {
+            assertEquals(0.0f, sample, "Muted bus track scope must show flat 0.0f");
+        }
+    }
+
+    private record SectionStats(double rmsDb, double peakDb, double crestDb, double lrCorr, double centroidMagHz, double[] bandPct) {
     }
 
     private static SectionStats analyzeSection(ModuleData mod, EngineConfig cfg, int startBar, double seconds) {
@@ -341,6 +388,8 @@ class CoreCorrectnessAndStemIsolationTest {
         double[] re = new double[nFft], im = new double[nFft];
         double[] bandE = new double[bands.length];
         double df = (double) sr / nFft;
+        double cMagSum = 0.0;
+        int cFrames = 0;
 
         for (int pos = 0; pos + nFft <= frames; pos += 4096) {
             for (int i = 0; i < nFft; i++) {
@@ -348,9 +397,13 @@ class CoreCorrectnessAndStemIsolationTest {
                 im[i] = 0.0;
             }
             fftInPlace(re, im);
+            double numMag = 0.0, denMag = 0.0;
             for (int k = 1; k < nFft / 2; k++) {
                 double f = k * df;
                 double p = re[k] * re[k] + im[k] * im[k];
+                double mag = Math.sqrt(p);
+                numMag += f * mag;
+                denMag += mag;
                 for (int b = 0; b < bands.length; b++) {
                     if (f >= bands[b][0] && f < bands[b][1]) {
                         bandE[b] += p;
@@ -358,12 +411,17 @@ class CoreCorrectnessAndStemIsolationTest {
                     }
                 }
             }
+            if (denMag > 1e-6) {
+                cMagSum += numMag / denMag;
+                cFrames++;
+            }
         }
         double total = 1e-18;
         for (double e : bandE) total += e;
         double[] pct = new double[bands.length];
         for (int b = 0; b < bands.length; b++) pct[b] = 100.0 * bandE[b] / total;
-        return new SectionStats(rmsDb, peakDb, peakDb - rmsDb, lrCorr, pct);
+        double centroidMagHz = cFrames > 0 ? cMagSum / cFrames : 0.0;
+        return new SectionStats(rmsDb, peakDb, peakDb - rmsDb, lrCorr, centroidMagHz, pct);
     }
 
     private static void fftInPlace(double[] re, double[] im) {

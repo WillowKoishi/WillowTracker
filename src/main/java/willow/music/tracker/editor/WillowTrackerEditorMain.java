@@ -39,6 +39,11 @@ public final class WillowTrackerEditorMain {
     private static final String CARD_AUTO = "AUTO";
 
     public static void main(String[] args) {
+        // Prevent macOS JDK 21 Metal pipeline composite-font glyph eviction (missing CJK/ASCII characters)
+        if (System.getProperty("os.name", "").toLowerCase().contains("mac")
+                && System.getProperty("sun.java2d.metal") == null) {
+            System.setProperty("sun.java2d.metal", "false");
+        }
         SwingUtilities.invokeLater(WillowTrackerEditorMain::launchRetroTracker);
     }
 
@@ -48,10 +53,10 @@ public final class WillowTrackerEditorMain {
         EditorProjectModel model = new EditorProjectModel();
         model.loadVeridisQuoFullArrangement();
 
-        JFrame frame = new JFrame("WillowTracker v1.0 — 90年代经典中文桌面音序器 (" + model.title() + ")");
+        JFrame frame = new JFrame("WillowTracker v1.0 — Synthwave 90年代经典中文桌面音序器 (" + model.title() + ")");
         frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        frame.setMinimumSize(new Dimension(1180, 720));
-        frame.setSize(1360, 840);
+        frame.setMinimumSize(new Dimension(1220, 740));
+        frame.setSize(1400, 860);
         frame.setLocationRelativeTo(null);
 
         JPanel root = new JPanel(new BorderLayout(0, 4));
@@ -169,9 +174,12 @@ public final class WillowTrackerEditorMain {
         root.add(statusBar, BorderLayout.SOUTH);
         frame.setContentPane(root);
 
-        // 30 fps lightweight visual refresh (never blocks the 170ms pre-primed JavaSound audio thread)
+        // 30 fps lightweight visual refresh (animates top CRT + all 10 per-track channel waveforms smoothly!)
         Timer uiTimer = new Timer(33, e -> {
             matrix.syncPlayheadFromModel();
+            if (model.isPlaybackRunning()) {
+                matrix.repaint();
+            }
             console.refreshLiveVisuals();
         });
         uiTimer.start();

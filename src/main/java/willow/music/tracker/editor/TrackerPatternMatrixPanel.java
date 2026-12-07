@@ -6,6 +6,7 @@ import willow.music.tracker.core.sequencer.Pattern;
 import willow.music.tracker.core.sequencer.TrackDef;
 
 import javax.swing.JPanel;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
@@ -32,9 +33,11 @@ import java.util.function.Consumer;
 public final class TrackerPatternMatrixPanel extends JPanel {
 
     public static final int ROWS_PER_ORDER = 64; // 4 bars x 16 sixteenth-notes
-    private static final int HEADER_H = 34;
-    private static final int ROW_NUM_W = 46;
-    private static final int COL_W = 122;
+    private static final int WAVE_H = 44;        // Dedicated per-track Synthwave CRT oscilloscope strip!
+    private static final int TITLE_H = 34;       // Track name + column sub-header
+    private static final int HEADER_H = WAVE_H + TITLE_H;
+    private static final int ROW_NUM_W = 48;
+    private static final int COL_W = 130;
     private static final int ROW_H = 19;
 
     private static final String[] NOTE_NAMES = {
@@ -89,6 +92,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
     private int scrollX = 0;
 
     private CellData[][] gridCache = new CellData[0][0];
+    private final float[] trackWaveScratch = new float[willow.music.tracker.core.WillowTrackerPlayer.TRACK_SCOPE_SIZE];
     private int cachedOrder = -1;
     private int cachedTrackCount = -1;
     private boolean cacheDirty = true;
@@ -586,17 +590,33 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             }
         }
 
-        // 2. Paint Channel Header Bar
+        // 2. Paint Per-Track Synthwave CRT Waveform Strip (y = 0..WAVE_H) + Channel Header Bar (y = WAVE_H..HEADER_H)
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setColor(RetroTrackerStyle.BG_CHASSIS);
+        g2.fillRect(0, 0, w, WAVE_H);
         g2.setColor(RetroTrackerStyle.BG_PANEL);
-        g2.fillRect(0, 0, w, HEADER_H);
+        g2.fillRect(0, WAVE_H, w, TITLE_H);
         g2.setColor(RetroTrackerStyle.BEVEL_LIGHT);
         g2.drawLine(0, 0, w, 0);
+        g2.setColor(RetroTrackerStyle.GRID_GLOW);
+        g2.drawLine(0, WAVE_H - 1, w, WAVE_H - 1);
         g2.setColor(RetroTrackerStyle.BEVEL_DARK);
         g2.drawLine(0, HEADER_H - 1, w, HEADER_H - 1);
 
+        // Leftmost gutter above "行号": Synthwave CRT "音轨/波形" badge
+        g2.setColor(RetroTrackerStyle.BG_CRT);
+        g2.fillRect(2, 3, ROW_NUM_W - 4, WAVE_H - 6);
+        g2.setColor(RetroTrackerStyle.GRID_LINE);
+        g2.drawRect(2, 3, ROW_NUM_W - 5, WAVE_H - 7);
+        g2.setFont(RetroTrackerStyle.FONT_UI_MICRO);
+        g2.setColor(RetroTrackerStyle.COL_NOTE);
+        g2.drawString("音轨", 12, 19);
+        g2.setColor(RetroTrackerStyle.COL_NOTE_OFF);
+        g2.drawString("波形", 12, 33);
+
         g2.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         g2.setColor(RetroTrackerStyle.COL_ROW_BAR);
-        g2.drawString("行号", 10, 21);
+        g2.drawString("行号", 11, WAVE_H + 22);
 
         for (int ch = 0; ch < trackCount; ch++) {
             int x = ROW_NUM_W + ch * COL_W - scrollX;
@@ -607,24 +627,80 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             int busIdx = findBusIndex(tr.busName());
             boolean muted = busIdx >= 0 && model.isBusMuted(busIdx);
 
-            // Top bus accent strip
+            // --- A) Per-Track Real-Time Synthwave CRT Mini-Waveform Oscilloscope (y = 0..WAVE_H) ---
+            int sx = x + 3;
+            int sy = 3;
+            int sw = COL_W - 6;
+            int sh = WAVE_H - 6;
+            g2.setColor(RetroTrackerStyle.BG_CRT);
+            g2.fillRect(sx, sy, sw, sh);
+
+            // Subtle Synthwave violet scope grid & center zero-axis
+            int cy = sy + sh / 2;
+            g2.setColor(new Color(32, 16, 58));
+            g2.drawLine(sx + 1, cy, sx + sw - 2, cy);
+            g2.drawLine(sx + sw / 3, sy + 1, sx + sw / 3, sy + sh - 2);
+            g2.drawLine(sx + (sw * 2) / 3, sy + 1, sx + (sw * 2) / 3, sy + sh - 2);
+
+            float peak = model.copyTrackWaveformSnapshot(ch, trackWaveScratch);
+            // Smooth visual auto-gain so drums, bass, flute, and quiet hi-hats all draw vivid crisp waves
+            float visGain = (peak > 0.002f) ? Math.min(3.8f, 0.85f / Math.max(0.22f, peak)) : 1.0f;
+            Color traceCol = muted ? RetroTrackerStyle.TEXT_EMPTY : busCol;
+            Color glowCol = new Color(traceCol.getRed(), traceCol.getGreen(), traceCol.getBlue(), muted ? 30 : 80);
+
+            int traceW = sw - 9; // leave 6 px on right for live mini LED peak bar
+            int nPts = trackWaveScratch.length;
+            float ampPx = (sh * 0.42f);
+            for (int pass = 0; pass < 2; pass++) {
+                g2.setStroke(new BasicStroke(pass == 0 ? 2.6f : 1.25f));
+                g2.setColor(pass == 0 ? glowCol : traceCol);
+                int prevX = sx + 2;
+                int prevY = cy - Math.round(Math.max(-1.0f, Math.min(1.0f, trackWaveScratch[0] * visGain)) * ampPx);
+                for (int i = 1; i < nPts; i += 2) {
+                    int px = sx + 2 + (i * traceW) / (nPts - 1);
+                    int py = cy - Math.round(Math.max(-1.0f, Math.min(1.0f, trackWaveScratch[i] * visGain)) * ampPx);
+                    g2.drawLine(prevX, prevY, px, py);
+                    prevX = px;
+                    prevY = py;
+                }
+            }
+            g2.setStroke(new BasicStroke(1.0f));
+
+            // Mini live vertical peak LED meter on right edge of each track's oscilloscope
+            int ledX = sx + sw - 5;
+            int ledMaxH = sh - 4;
+            int ledH = muted ? 0 : Math.min(ledMaxH, Math.round(Math.min(1.0f, peak * 1.6f) * ledMaxH));
+            g2.setColor(new Color(26, 14, 48));
+            g2.fillRect(ledX, sy + 2, 3, ledMaxH);
+            if (ledH > 0) {
+                g2.setColor(traceCol);
+                g2.fillRect(ledX, sy + 2 + (ledMaxH - ledH), 3, ledH);
+            }
+
+            // Scope recessed neon bezel
+            g2.setColor(ch == cursorChannel ? busCol : RetroTrackerStyle.GRID_LINE);
+            g2.drawRect(sx, sy, sw - 1, sh - 1);
+
+            // --- B) Track Title & Sub-Column Header (y = WAVE_H..HEADER_H) ---
+            // Top bus neon accent strip
             g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : busCol);
-            g2.fillRect(x + 2, 2, COL_W - 4, 4);
+            g2.fillRect(x + 2, WAVE_H + 1, COL_W - 4, 3);
 
             // Beveled channel header cell
-            g2.setColor(ch == cursorChannel ? new Color(48, 64, 96) : RetroTrackerStyle.BG_PANEL);
-            g2.fillRect(x + 1, 6, COL_W - 2, HEADER_H - 7);
+            g2.setColor(ch == cursorChannel ? RetroTrackerStyle.BG_PLAYHEAD : RetroTrackerStyle.BG_PANEL);
+            g2.fillRect(x + 1, WAVE_H + 4, COL_W - 2, TITLE_H - 5);
             g2.setColor(RetroTrackerStyle.BEVEL_DARK);
             g2.drawLine(x, 0, x, HEADER_H);
 
             g2.setFont(RetroTrackerStyle.FONT_UI_BOLD);
             g2.setColor(muted ? RetroTrackerStyle.TEXT_EMPTY : RetroTrackerStyle.TEXT_BRIGHT);
-            String title = String.format("%02d %s", ch + 1, shortName(tr.name(), 7));
-            g2.drawString(title, x + 6, 20);
+            String rawTitle = String.format("%02d %s", ch + 1, conciseTrackTitle(tr.name()));
+            String fittedTitle = fitText(g2.getFontMetrics(), rawTitle, COL_W - 10);
+            g2.drawString(fittedTitle, x + 5, WAVE_H + 18);
 
-            g2.setFont(RetroTrackerStyle.FONT_MONO_SM);
+            g2.setFont(RetroTrackerStyle.FONT_UI_MICRO);
             g2.setColor(muted ? RetroTrackerStyle.COL_ACCENT_RED : RetroTrackerStyle.TEXT_DIM);
-            g2.drawString(muted ? "[已静音]" : "音高  器  力", x + 6, 31);
+            g2.drawString(muted ? "[总线已静音]" : "音高   器   力", x + 6, WAVE_H + 30);
         }
 
         g2.dispose();
@@ -676,8 +752,26 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         return NOTE_NAMES[m % 12] + ((m / 12) - 1);
     }
 
-    private static String shortName(String s, int maxChars) {
-        if (s == null) return "";
-        return s.length() <= maxChars ? s : s.substring(0, maxChars);
+    private static String conciseTrackTitle(String name) {
+        if (name == null) return "";
+        // Strip redundant trailing English suffixes already shown in Instrument Rack so full Chinese title fits crisply
+        String s = name.replace(" Closed Hat", "")
+                .replace(" Open Hat", "")
+                .replace(" Kick", "")
+                .replace(" Snare", "")
+                .replace(" Aux", "")
+                .trim();
+        return s;
+    }
+
+    private static String fitText(FontMetrics fm, String text, int maxPx) {
+        if (fm.stringWidth(text) <= maxPx) {
+            return text;
+        }
+        int len = text.length();
+        while (len > 1 && fm.stringWidth(text.substring(0, len)) > maxPx) {
+            len--;
+        }
+        return text.substring(0, len);
     }
 }
