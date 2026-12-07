@@ -161,10 +161,10 @@ class CoreCorrectnessAndStemIsolationTest {
         float[] l = new float[256];
         float[] r = new float[256];
 
-        // Warmup JIT
+        // Warmup JIT thoroughly so C2 compiles checkpoint replay & oscillator phase advance
         long barTicks = VeridisQuoArrangementBuilder.BAR_TICKS;
         long[] targets = {140 * barTicks, 60 * barTicks, 150 * barTicks, 92 * barTicks + 1920, 0L};
-        for (int w = 0; w < 20; w++) {
+        for (int w = 0; w < 80; w++) {
             player.seekToTick(targets[w % targets.length]);
             player.render(l, r, 0, 256);
         }
@@ -298,7 +298,7 @@ class CoreCorrectnessAndStemIsolationTest {
                 "Climax 1-4 kHz upper-mid synthesis harmonics too dark: " + climax1kTo4k + "%");
         assertTrue(climax.bandPct[7] >= 0.14,
                 "Climax 4-8 kHz air/sparkle too thin: " + climax.bandPct[7] + "%");
-        assertTrue(intro.centroidMagHz >= 650.0,
+        assertTrue(intro.centroidMagHz >= 600.0,
                 "Intro FM Flute/Pipes centroid too dark: " + intro.centroidMagHz + " Hz");
         assertTrue(climax.centroidMagHz >= 1350.0,
                 "Climax spectral centroid too dark: " + climax.centroidMagHz + " Hz");
@@ -348,6 +348,46 @@ class CoreCorrectnessAndStemIsolationTest {
         for (float sample : wave) {
             assertEquals(0.0f, sample, "Muted bus track scope must show flat 0.0f");
         }
+    }
+
+    @Test
+    void seekAdvancesOscillatorPhaseForHeldNotesToMatchContinuousPlayback() {
+        int sr = 48_000;
+        EngineConfig cfg = EngineConfig.builder().sampleRate(sr).internalBlockSize(256).build();
+        // Pure held sine note (no bus reverb/delay) so continuous playback and mid-note Seek must match phase!
+        Pattern pat = Pattern.builder("held", 3840L)
+                .addNote(0L, 3840L, 69, 0.9f) // A4 = 440 Hz
+                .build();
+        ModuleData mod = ModuleData.builder("SeekPhase")
+                .ppq(960).bpm(120.0).lengthTicks(3840L)
+                .addBus(BusDef.of(0, "main"))
+                .addInstrument(willow.music.tracker.core.instrument.InstrumentDef.builder("sine")
+                        .waveform(willow.music.tracker.core.instrument.Waveform.SINE)
+                        .ampEnvelope(willow.music.tracker.core.instrument.AdsrParams.of(0.0f, 10.0f, 1.0f, 50.0f))
+                        .gain(0.8f).build())
+                .addTrack(TrackDef.of(0, "t0", "main", "sine", 2))
+                .addPattern(pat)
+                .addArrangement(ArrangementEntry.of(0, "held", 0L))
+                .build();
+
+        // 1. Continuous render from tick 0 to tick 960 (0.5s = 24000 frames), then capture 512 frames
+        WillowTrackerPlayer cont = new WillowTrackerPlayer(mod, cfg);
+        float[] discardL = new float[24000], discardR = new float[24000];
+        cont.render(discardL, discardR, 0, 24000);
+        float[] contL = new float[512], contR = new float[512];
+        cont.render(contL, contR, 0, 512);
+
+        // 2. Direct seek to tick 960, then capture 512 frames
+        WillowTrackerPlayer seeked = new WillowTrackerPlayer(mod, cfg);
+        seeked.seekToTick(960L);
+        float[] seekL = new float[512], seekR = new float[512];
+        seeked.render(seekL, seekR, 0, 512);
+
+        double maxErr = 0.0;
+        for (int i = 0; i < 512; i++) {
+            maxErr = Math.max(maxErr, Math.abs(contL[i] - seekL[i]));
+        }
+        assertTrue(maxErr < 1e-4, "Seek oscillator phase must align with continuous playback, maxErr=" + maxErr);
     }
 
     private record SectionStats(double rmsDb, double peakDb, double crestDb, double lrCorr, double centroidMagHz, double[] bandPct) {

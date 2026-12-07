@@ -72,7 +72,7 @@ public final class VeridisQuoArrangementBuilder {
                 .addInstrument(VeridisQuoPresets.analogBass())
                 .addInstrument(VeridisQuoPresets.resonantArp())
                 .addInstrument(VeridisQuoPresets.phaserPad())
-                .addInstrument(ProceduralPercussion.kick(sampleRate, seed, 210.0, 51.7, 36.0, 308.0))
+                .addInstrument(ProceduralPercussion.kick(sampleRate, seed, 210.0, 51.7, 32.0, 250.0))
                 .addInstrument(ProceduralPercussion.snare(sampleRate, seed))
                 .addInstrument(VeridisQuoPresets.closedHat())
                 .addInstrument(VeridisQuoPresets.openHat())
@@ -84,7 +84,7 @@ public final class VeridisQuoArrangementBuilder {
                 .addTrack(VeridisQuoPresets.track(2))
                 .addTrack(VeridisQuoPresets.track(3))
                 .addTrack(VeridisQuoPresets.track(4))
-                .addTrack(new TrackDef(5, "复古底鼓 Kick", VeridisQuoBusConfig.BUS_RHYTHM, "vq_kick", 1.38f, 0.0f, 2))
+                .addTrack(new TrackDef(5, "复古底鼓 Kick", VeridisQuoBusConfig.BUS_RHYTHM, "vq_kick", 1.50f, 0.0f, 2))
                 .addTrack(new TrackDef(6, "温暖军鼓 Snare", VeridisQuoBusConfig.BUS_RHYTHM, "vq_snare", 1.08f, 0.07f, 4))
                 .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 1.10f, -0.13f, 4))
                 .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.96f, 0.16f, 4))
@@ -176,23 +176,23 @@ public final class VeridisQuoArrangementBuilder {
                 .log(152 * BAR_TICKS, 1450.0f)
                 .build());
 
-        // 2. Minimoog Bass Cutoff Warm Opening (Track 2, stays warm & fundamental+2nd-harmonic balanced)
+        // 2. Minimoog Bass Cutoff Warm Opening (Track 2 — opens into 460..500 Hz for solid 250-500 Hz support!)
         mb.addAutomation(AutomationCurve.trackFilterCutoff(2)
-                .log(16 * BAR_TICKS, 170.0f)
-                .log(20 * BAR_TICKS, 230.0f)
-                .log(24 * BAR_TICKS, 390.0f)
-                .log(88 * BAR_TICKS, 435.0f)
-                .log(152 * BAR_TICKS, 390.0f)
+                .log(16 * BAR_TICKS, 190.0f)
+                .log(20 * BAR_TICKS, 260.0f)
+                .log(24 * BAR_TICKS, 460.0f)
+                .log(88 * BAR_TICKS, 500.0f)
+                .log(152 * BAR_TICKS, 460.0f)
                 .build());
 
-        // 3. Prophet-5 Pad Filter Motion (Track 4 — silky 1–4.5 kHz shimmer for the 8-stage Phaser!)
+        // 3. Prophet-5 Pad Filter Motion (Track 4 — silky 1–3.4 kHz shimmer without excessive 8 kHz hiss!)
         mb.addAutomation(AutomationCurve.trackFilterCutoff(4)
-                .log(56 * BAR_TICKS, 1800.0f)
-                .log(72 * BAR_TICKS, 3200.0f)
-                .log(112 * BAR_TICKS, 3100.0f)
-                .log(119 * BAR_TICKS, 4600.0f)  // Airy jet-stream shimmer climb in breakdown!
-                .log(120 * BAR_TICKS, 3500.0f)
-                .log(152 * BAR_TICKS, 2200.0f)
+                .log(56 * BAR_TICKS, 1700.0f)
+                .log(72 * BAR_TICKS, 2900.0f)
+                .log(112 * BAR_TICKS, 2900.0f)
+                .log(119 * BAR_TICKS, 3600.0f)
+                .log(120 * BAR_TICKS, 3100.0f)
+                .log(152 * BAR_TICKS, 2100.0f)
                 .build());
 
         // 4. Bus 2 (Bass) & Bus 4 (Rhythm): Authentic whisper Bars 16..20, real swell Bars 20..24,
@@ -268,8 +268,8 @@ public final class VeridisQuoArrangementBuilder {
                 .linear(48 * BAR_TICKS, 0.74f)
                 .linear(64 * BAR_TICKS, 0.96f)
                 .linear(111 * BAR_TICKS, 0.98f)
-                .linear(112 * BAR_TICKS, 0.74f) // Sparkling dreamy drop at 04:11 (~-22 dBFS!)
-                .linear(118 * BAR_TICKS, 0.84f)
+                .linear(112 * BAR_TICKS, 0.92f) // Sparkling dreamy drop at 04:11 (~-23 dBFS!)
+                .linear(118 * BAR_TICKS, 1.00f)
                 .linear(120 * BAR_TICKS, 1.00f) // Full euphoric return at 04:29!
                 .linear(142 * BAR_TICKS, 1.00f)
                 .linear(144 * BAR_TICKS, 0.82f)
@@ -406,8 +406,8 @@ public final class VeridisQuoArrangementBuilder {
                 {41, 53, 65}, // Bar 3a F: F2, F3, F4
                 {40, 52, 64}  // Bar 3b E: E2, E3, E4
         };
-        // Organic 3-step polyrhythmic octave wave with rich tenor-octave anchor (D3/G3/A3/F3/E3)
-        int[] patternSeq = {1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0};
+        // Reference MIDI dotted-eighth (3-step) octave accent positions: steps 2, 5, 8, 11, 14 (MIDI 38..57 range)
+        int[] patternSeq = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
         for (int bar = 0; bar < 4; bar++) {
             for (int step = 0; step < 16; step++) {
                 int tripleIdx = (bar < 3) ? bar : (step < 8 ? 3 : 4);

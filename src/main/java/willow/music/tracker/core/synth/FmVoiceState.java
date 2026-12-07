@@ -111,9 +111,19 @@ public final class FmVoiceState {
         }
     }
 
-    public void advanceSilent(long frames) {
+    public void advanceSilent(long frames, FmPatchDef patch, double baseFreqHz, int sampleRate) {
+        final double invSr = 1.0 / Math.max(1, sampleRate);
         for (int i = 0; i < N; i++) {
             opEnvs[i].advanceSilent(frames);
+            FmOperatorDef op = patch.operator(i);
+            if (op.enabled()) {
+                double opFreqHz = op.fixedFrequency()
+                        ? op.fixedFrequencyHz()
+                        : (baseFreqHz * op.frequencyRatio() * opDetuneFactor[i]);
+                double dt = Math.min(0.49, opFreqHz * invSr);
+                double nextPh = phases[i] + dt * frames;
+                phases[i] = nextPh - Math.floor(nextPh);
+            }
         }
         vibratoLfo.advanceSilent(frames);
     }

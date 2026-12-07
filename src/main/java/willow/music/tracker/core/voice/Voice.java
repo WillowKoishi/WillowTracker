@@ -213,19 +213,19 @@ public final class Voice {
         }
     }
 
-    public void advanceSilent(long frames) {
+    public void advanceSilent(long frames, int sampleRate) {
         if (!active || instrument == null) {
             return;
         }
         switch (instrument.synthType()) {
             case FM -> {
-                fmState.advanceSilent(frames);
+                fmState.advanceSilent(frames, instrument.fmPatch(), currentFreqHz, sampleRate);
                 if (!fmState.isAnyCarrierActive(instrument.fmPatch())) {
                     active = false;
                 }
             }
             case SUBTRACTIVE -> {
-                subState.advanceSilent(frames);
+                subState.advanceSilent(frames, instrument.subtractivePatch(), currentFreqHz, sampleRate);
                 if (!subState.isActive()) {
                     active = false;
                 }
@@ -238,6 +238,9 @@ public final class Voice {
             }
             case BASIC -> {
                 ampEnv.advanceSilent(frames);
+                double dt = Math.min(0.49, currentFreqHz / Math.max(1, sampleRate));
+                double nextPh = phase + dt * frames;
+                phase = nextPh - Math.floor(nextPh);
                 if (!ampEnv.isActive()) {
                     active = false;
                 }

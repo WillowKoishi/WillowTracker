@@ -25,11 +25,14 @@ import javax.sound.sampled.LineUnavailableException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * Headless, testable project model & live playback coordinator for the M8 WillowTracker Editor GUI.
@@ -49,6 +52,7 @@ public final class EditorProjectModel {
 
     /**
      * Immutable snapshot of real-time engine & JVM performance telemetry for UI display.
+     * Separates single-block render deadline misses from real JavaSound LineListener hardware underruns.
      */
     public record PerfSnapshot(
             boolean running,
@@ -58,13 +62,30 @@ public final class EditorProjectModel {
             float budgetMs,
             int activeVoices,
             int maxVoices,
-            long xrunCount,
+            long renderDeadlineMissCount,
+            long hardwareUnderrunCount,
             long lastAudioAllocBytes,
             float bufferFillPct,
+            float minBufferFillPct,
             float bufferCapacityMs,
             long heapUsedMb,
             long heapMaxMb,
             int sampleRate) {
+    }
+
+    /**
+     * Immutable edit history snapshot for instant Undo / Redo across all editor mutations.
+     */
+    private record ProjectSnapshot(
+            double bpm,
+            TempoMap tempoMap,
+            long lengthTicks,
+            long loopEndTick,
+            List<TrackDef> tracks,
+            Map<String, InstrumentDef> instruments,
+            Map<String, Pattern> patterns,
+            List<ArrangementEntry> arrangement,
+            List<AutomationCurve> automations) {
     }
 
     /**
@@ -78,6 +99,7 @@ public final class EditorProjectModel {
 
         private final WillowTrackerPlayer rawPlayer;
         private final TrackerPlayer delegate;
+        private final BooleanSupplier prefillCheck;
         private final float[] scopeL = new float[SCOPE_SIZE];
         private final float[] scopeR = new float[SCOPE_SIZE];
         private final float[] cpuHist = new float[CPU_HIST_SIZE];
@@ -89,7 +111,7 @@ public final class EditorProjectModel {
         volatile float dspCpuPeakPct;
         volatile float lastRenderMs;
         volatile float lastBudgetMs;
-        volatile long xrunCount;
+        volatile long renderDeadlineMissCount;
         volatile long lastAudioAllocBytes;
         private int blockCounter;
 
@@ -104,9 +126,10 @@ public final class EditorProjectModel {
             return null;
         }
 
-        MeteredPlayerProxy(WillowTrackerPlayer delegate) {
+        MeteredPlayerProxy(WillowTrackerPlayer delegate, BooleanSupplier prefillCheck) {
             this.rawPlayer = delegate;
             this.delegate = delegate;
+            this.prefillCheck = prefillCheck;
         }
 
         float copyTrackWaveform(int trackIndex, float[] dst) {
@@ -115,6 +138,11 @@ public final class EditorProjectModel {
 
         @Override
         public void render(float[] left, float[] right, int offset, int frames) {
+            if (frames == 0) {
+                delegate.render(left, right, offset, 0);
+                return;
+            }
+            boolean inPrefill = prefillCheck != null && prefillCheck.getAsBoolean();
             long allocBefore = (THREAD_ALLOC_BEAN != null && (blockCounter & 7) == 0)
                     ? THREAD_ALLOC_BEAN.getCurrentThreadAllocatedBytes() : -1L;
             long t0 = System.nanoTime();
@@ -127,17 +155,19 @@ public final class EditorProjectModel {
             blockCounter++;
 
             double budgetNs = (frames * 1_000_000_000.0) / Math.max(1, delegate.getSampleRate());
-            float instCpu = (budgetNs > 0.0) ? (float) Math.min(999.0, (elapsedNs * 100.0) / budgetNs) : 0.0f;
-            dspCpuPct = (dspCpuPct == 0.0f) ? instCpu : (dspCpuPct * 0.82f + instCpu * 0.18f);
-            dspCpuPeakPct = Math.max(instCpu, dspCpuPeakPct * 0.988f);
-            lastRenderMs = (float) (elapsedNs / 1_000_000.0);
-            lastBudgetMs = (float) (budgetNs / 1_000_000.0);
-            if (elapsedNs > budgetNs && frames > 0) {
-                xrunCount++;
+            if (!inPrefill) {
+                float instCpu = (budgetNs > 0.0) ? (float) Math.min(999.0, (elapsedNs * 100.0) / budgetNs) : 0.0f;
+                dspCpuPct = (dspCpuPct == 0.0f) ? instCpu : (dspCpuPct * 0.82f + instCpu * 0.18f);
+                dspCpuPeakPct = Math.max(instCpu, dspCpuPeakPct * 0.988f);
+                lastRenderMs = (float) (elapsedNs / 1_000_000.0);
+                lastBudgetMs = (float) (budgetNs / 1_000_000.0);
+                if (elapsedNs > budgetNs) {
+                    renderDeadlineMissCount++;
+                }
+                int hp = cpuHistWritePos;
+                cpuHist[hp] = dspCpuPct;
+                cpuHistWritePos = (hp + 1) & (CPU_HIST_SIZE - 1);
             }
-            int hp = cpuHistWritePos;
-            cpuHist[hp] = dspCpuPct;
-            cpuHistWritePos = (hp + 1) & (CPU_HIST_SIZE - 1);
 
             float maxL = 0.0f;
             float maxR = 0.0f;
@@ -195,16 +225,24 @@ public final class EditorProjectModel {
         @Override public float getBusGain(int busIndex) { return delegate.getBusGain(busIndex); }
     }
 
+    private static final int MAX_UNDO_DEPTH = 64;
+    private static final float[] EMPTY_DRAIN = new float[0];
+
     private final EngineConfig config;
     private final List<Listener> listeners = new ArrayList<>();
+    private final Deque<ProjectSnapshot> undoStack = new ArrayDeque<>();
+    private final Deque<ProjectSnapshot> redoStack = new ArrayDeque<>();
 
     private String title;
     private int ppq;
     private double bpm;
+    private TempoMap tempoMap = TempoMap.constant(120.0);
     private boolean loopEnabled;
     private long loopStartTick;
     private long loopEndTick;
     private long lengthTicks;
+    private int realtimeWriteFrames = JavaSoundRealtimeAdapter.DEFAULT_WRITE_FRAMES;
+    private double realtimeTargetBufferMs = JavaSoundRealtimeAdapter.DEFAULT_TARGET_BUFFER_MS;
 
     private final List<BusDef> buses = new ArrayList<>();
     private final List<TrackDef> tracks = new ArrayList<>();
@@ -296,8 +334,11 @@ public final class EditorProjectModel {
 
     public synchronized void loadModule(ModuleData m) {
         stopPlayback();
+        undoStack.clear();
+        redoStack.clear();
         this.title = m.title();
         this.ppq = m.ppq();
+        this.tempoMap = m.tempoMap();
         this.bpm = m.tempoMap().getBpmAtTick(0L);
         this.lengthTicks = m.lengthTicks();
         this.loopEnabled = m.loopEnabled();
@@ -331,7 +372,7 @@ public final class EditorProjectModel {
     public synchronized ModuleData toModuleData() {
         ModuleData.Builder mb = ModuleData.builder(title)
                 .ppq(ppq)
-                .tempoMap(TempoMap.constant(bpm))
+                .tempoMap(tempoMap != null ? tempoMap : TempoMap.constant(bpm))
                 .lengthTicks(Math.max(ppq * 4L, lengthTicks));
         if (loopEnabled && loopEndTick > loopStartTick) {
             mb.loop(loopStartTick, loopEndTick);
@@ -363,7 +404,7 @@ public final class EditorProjectModel {
         }
         long resumeTick = (livePlayer != null && !livePlayer.isFinished()) ? livePlayer.getCurrentTick() : 0L;
         rebuildPlayerAtTick(resumeTick, true);
-        audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, 1024);
+        audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, realtimeWriteFrames, realtimeTargetBufferMs);
         audioAdapter.start();
         playbackRunning = true;
     }
@@ -375,6 +416,7 @@ public final class EditorProjectModel {
         }
         if (livePlayer != null) {
             livePlayer.pause();
+            livePlayer.render(EMPTY_DRAIN, EMPTY_DRAIN, 0, 0);
         }
         playbackRunning = false;
     }
@@ -387,12 +429,17 @@ public final class EditorProjectModel {
         playbackRunning = false;
         if (livePlayer != null) {
             livePlayer.stop();
+            // Drain CMD_STOP immediately so currentMusicalTick & voices reset to 0L synchronously (fixes F8 resume bug!)
+            livePlayer.render(EMPTY_DRAIN, EMPTY_DRAIN, 0, 0);
         }
     }
 
     public synchronized void seekToTick(long tick) {
         if (livePlayer != null) {
             livePlayer.seekToTick(Math.max(0L, tick));
+            if (!playbackRunning) {
+                livePlayer.render(EMPTY_DRAIN, EMPTY_DRAIN, 0, 0);
+            }
         }
     }
 
@@ -406,8 +453,14 @@ public final class EditorProjectModel {
         if (tick > 0L) {
             raw.seekToTick(tick);
         }
-        this.livePlayer = new MeteredPlayerProxy(raw);
+        this.livePlayer = new MeteredPlayerProxy(raw, () -> {
+            JavaSoundRealtimeAdapter ad = this.audioAdapter;
+            return ad != null && ad.isInPrefill();
+        });
         applyAllBusGainsToLivePlayer(0.0f);
+        if (!playing) {
+            this.livePlayer.render(EMPTY_DRAIN, EMPTY_DRAIN, 0, 0);
+        }
     }
 
     private void hotReloadIfPlaying() {
@@ -417,7 +470,7 @@ public final class EditorProjectModel {
             pausePlayback();
             try {
                 rebuildPlayerAtTick(curTick, true);
-                audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, 1024);
+                audioAdapter = new JavaSoundRealtimeAdapter(livePlayer, realtimeWriteFrames, realtimeTargetBufferMs);
                 audioAdapter.start();
                 playbackRunning = true;
             } catch (LineUnavailableException ignored) {
@@ -455,7 +508,7 @@ public final class EditorProjectModel {
                     .lengthTicks(durTicks + ppq)
                     .build();
             WillowTrackerPlayer p = new WillowTrackerPlayer(mod, config);
-            JavaSoundRealtimeAdapter out = new JavaSoundRealtimeAdapter(p, 1024);
+            JavaSoundRealtimeAdapter out = new JavaSoundRealtimeAdapter(p, realtimeWriteFrames, realtimeTargetBufferMs);
             synchronized (auditionLock) {
                 activeAuditionAdapter = out;
             }
@@ -511,24 +564,29 @@ public final class EditorProjectModel {
         MeteredPlayerProxy lp = this.livePlayer;
         JavaSoundRealtimeAdapter ad = this.audioAdapter;
         boolean run = this.playbackRunning && lp != null;
-        float bufCap = ad != null ? ad.getBufferCapacityMs() : 170.7f;
+        float bufCap = ad != null ? ad.getBufferCapacityMs() : (float) realtimeTargetBufferMs;
         float bufFill = (run && ad != null) ? ad.getBufferFillPercent() : 0.0f;
+        float minFill = (run && ad != null) ? ad.getMinBufferFillPercent() : 0.0f;
+        long hwUnderruns = (run && ad != null) ? ad.getHardwareUnderrunCount() : 0L;
+        float defaultBudgetMs = (realtimeWriteFrames * 1000.0f) / config.sampleRate();
         if (!run) {
             return new PerfSnapshot(
-                    false, 0.0f, 0.0f, 0.0f, (1024.0f * 1000.0f) / config.sampleRate(),
-                    0, config.maxVoices(), 0L, 0L, 0.0f, bufCap, usedMb, maxMb, config.sampleRate());
+                    false, 0.0f, 0.0f, 0.0f, defaultBudgetMs,
+                    0, config.maxVoices(), 0L, 0L, 0L, 0.0f, 0.0f, bufCap, usedMb, maxMb, config.sampleRate());
         }
         return new PerfSnapshot(
                 true,
                 lp.dspCpuPct,
                 lp.dspCpuPeakPct,
                 lp.lastRenderMs,
-                lp.lastBudgetMs > 0.0f ? lp.lastBudgetMs : (1024.0f * 1000.0f) / config.sampleRate(),
+                lp.lastBudgetMs > 0.0f ? lp.lastBudgetMs : defaultBudgetMs,
                 lp.getActiveVoiceCount(),
                 config.maxVoices(),
-                lp.xrunCount,
+                lp.renderDeadlineMissCount,
+                hwUnderruns,
                 lp.lastAudioAllocBytes,
                 bufFill,
+                minFill,
                 bufCap,
                 usedMb,
                 maxMb,
@@ -576,10 +634,80 @@ public final class EditorProjectModel {
         }
     }
 
+    // ---- Undo / Redo Snapshot History ----
+
+    private ProjectSnapshot captureSnapshot() {
+        return new ProjectSnapshot(
+                bpm, tempoMap, lengthTicks, loopEndTick,
+                List.copyOf(tracks),
+                new LinkedHashMap<>(instruments),
+                new LinkedHashMap<>(patterns),
+                List.copyOf(arrangement),
+                List.copyOf(automations));
+    }
+
+    private void pushUndoState() {
+        if (undoStack.size() >= MAX_UNDO_DEPTH) {
+            undoStack.removeLast();
+        }
+        undoStack.push(captureSnapshot());
+        redoStack.clear();
+    }
+
+    private void restoreSnapshot(ProjectSnapshot snap) {
+        this.bpm = snap.bpm();
+        this.tempoMap = snap.tempoMap();
+        this.lengthTicks = snap.lengthTicks();
+        this.loopEndTick = snap.loopEndTick();
+        this.tracks.clear();
+        this.tracks.addAll(snap.tracks());
+        this.instruments.clear();
+        this.instruments.putAll(snap.instruments());
+        this.patterns.clear();
+        this.patterns.putAll(snap.patterns());
+        this.arrangement.clear();
+        this.arrangement.addAll(snap.arrangement());
+        this.automations.clear();
+        this.automations.addAll(snap.automations());
+        hotReloadIfPlaying();
+        notifyChanged();
+    }
+
+    public synchronized boolean canUndo() { return !undoStack.isEmpty(); }
+    public synchronized boolean canRedo() { return !redoStack.isEmpty(); }
+
+    public synchronized boolean undo() {
+        if (undoStack.isEmpty()) return false;
+        redoStack.push(captureSnapshot());
+        restoreSnapshot(undoStack.pop());
+        return true;
+    }
+
+    public synchronized boolean redo() {
+        if (redoStack.isEmpty()) return false;
+        undoStack.push(captureSnapshot());
+        restoreSnapshot(redoStack.pop());
+        return true;
+    }
+
     // ---- Editing Operations (Pattern, Arrangement, Instrument, Automation, File I/O) ----
 
     public synchronized void setBpm(double newBpm) {
-        this.bpm = Math.max(TempoMap.MIN_BPM, Math.min(TempoMap.MAX_BPM, newBpm));
+        double clamped = Math.max(TempoMap.MIN_BPM, Math.min(TempoMap.MAX_BPM, newBpm));
+        if (Math.abs(clamped - this.bpm) < 1e-6) return;
+        pushUndoState();
+        double ratio = clamped / Math.max(1.0, this.bpm);
+        this.bpm = clamped;
+        if (this.tempoMap == null || this.tempoMap.changes().size() <= 1) {
+            this.tempoMap = TempoMap.constant(clamped);
+        } else {
+            List<TempoMap.TempoChange> scaled = new ArrayList<>();
+            for (TempoMap.TempoChange tc : this.tempoMap.changes()) {
+                double sb = Math.max(TempoMap.MIN_BPM, Math.min(TempoMap.MAX_BPM, tc.bpm() * ratio));
+                scaled.add(new TempoMap.TempoChange(tc.tick(), sb));
+            }
+            this.tempoMap = TempoMap.of(scaled);
+        }
         hotReloadIfPlaying();
         notifyChanged();
     }
@@ -619,6 +747,7 @@ public final class EditorProjectModel {
     }
 
     public synchronized void updatePatternNotes(String patternId, long lengthTicks, List<EditableNote> notes) {
+        pushUndoState();
         Pattern.Builder pb = Pattern.builder(patternId, Math.max(ppq, lengthTicks));
         for (EditableNote n : notes) {
             if (n.startTick() >= 0 && n.startTick() < lengthTicks) {
@@ -632,6 +761,7 @@ public final class EditorProjectModel {
     }
 
     public synchronized String createNewPattern(long lengthTicks) {
+        pushUndoState();
         int idx = patterns.size();
         String id = "pat_" + idx;
         while (patterns.containsKey(id)) {
@@ -643,6 +773,7 @@ public final class EditorProjectModel {
     }
 
     public synchronized void addArrangementEntry(int trackIndex, String patternId, long startTick, int repeatCount) {
+        pushUndoState();
         arrangement.add(new ArrangementEntry(trackIndex, patternId, startTick, repeatCount));
         Pattern p = patterns.get(patternId);
         if (p != null) {
@@ -658,6 +789,7 @@ public final class EditorProjectModel {
 
     public synchronized void removeArrangementEntry(int index) {
         if (index >= 0 && index < arrangement.size()) {
+            pushUndoState();
             arrangement.remove(index);
             hotReloadIfPlaying();
             notifyChanged();
@@ -665,6 +797,7 @@ public final class EditorProjectModel {
     }
 
     public synchronized void putInstrument(InstrumentDef updated) {
+        pushUndoState();
         instruments.put(updated.id(), updated);
         hotReloadIfPlaying();
         notifyChanged();
@@ -672,6 +805,7 @@ public final class EditorProjectModel {
 
     public synchronized void assignTrackInstrument(int trackIndex, String instrumentId) {
         if (trackIndex < 0 || trackIndex >= tracks.size() || !instruments.containsKey(instrumentId)) return;
+        pushUndoState();
         TrackDef old = tracks.get(trackIndex);
         tracks.set(trackIndex, new TrackDef(
                 old.index(), old.name(), old.busName(), instrumentId,
@@ -681,6 +815,7 @@ public final class EditorProjectModel {
     }
 
     public synchronized void setAutomation(int index, AutomationCurve curve) {
+        pushUndoState();
         if (index >= 0 && index < automations.size()) {
             automations.set(index, curve);
         } else {
@@ -748,6 +883,14 @@ public final class EditorProjectModel {
     public String title() { return title; }
     public int ppq() { return ppq; }
     public double bpm() { return bpm; }
+    public TempoMap tempoMap() { return tempoMap; }
+    public int realtimeWriteFrames() { return realtimeWriteFrames; }
+    public double realtimeTargetBufferMs() { return realtimeTargetBufferMs; }
+    public synchronized void setRealtimeAudioParams(int writeFrames, double targetBufferMs) {
+        this.realtimeWriteFrames = Math.max(JavaSoundRealtimeAdapter.MIN_WRITE_FRAMES, Math.min(2048, writeFrames));
+        this.realtimeTargetBufferMs = Math.max(20.0, Math.min(250.0, targetBufferMs));
+        hotReloadIfPlaying();
+    }
     public boolean loopEnabled() { return loopEnabled; }
     public long lengthTicks() { return lengthTicks; }
     public List<BusDef> buses() { return List.copyOf(buses); }

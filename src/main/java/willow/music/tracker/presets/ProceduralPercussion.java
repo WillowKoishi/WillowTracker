@@ -107,17 +107,18 @@ public final class ProceduralPercussion {
 
         for (int i = 0; i < frames; i++) {
             float rawNoise = rng.nextBipolarFloat();
-            float snareBody = bodyBpf.processSample(rawNoise, TptSvfFilter.Mode.BPF12, 2100.0, 0.98, sampleRate);
-            float wireHi = wireHpf.processSample(rawNoise, TptSvfFilter.Mode.HPF12, 3900.0, 0.80, sampleRate);
-            float snareWire = wireLpf.processSample(wireHi, TptSvfFilter.Mode.LPF12, 8600.0, 0.75, sampleRate);
+            // Shift snare body to 1.8 kHz to reinforce Groove 1-2 kHz presence while curbing >7.2 kHz hiss
+            float snareBody = bodyBpf.processSample(rawNoise, TptSvfFilter.Mode.BPF12, 1800.0, 0.92, sampleRate);
+            float wireHi = wireHpf.processSample(rawNoise, TptSvfFilter.Mode.HPF12, 3400.0, 0.85, sampleRate);
+            float snareWire = wireLpf.processSample(wireHi, TptSvfFilter.Mode.LPF12, 7200.0, 0.80, sampleRate);
 
             if (i == flam1 || i == flam2) {
                 noiseAmp = Math.min(1.0, noiseAmp + 0.20);
-                wireAmp = Math.min(1.0, wireAmp + 0.16);
+                wireAmp = Math.min(1.0, wireAmp + 0.14);
             }
 
             double tone = (0.72 * Math.sin(ph1 * Oscillators.TWO_PI) + 0.28 * Math.sin(ph2 * Oscillators.TWO_PI)) * toneAmp;
-            double s = snareBody * 1.12 * noiseAmp + snareWire * 0.44 * wireAmp + tone * 0.54;
+            double s = snareBody * 1.24 * noiseAmp + snareWire * 0.34 * wireAmp + tone * 0.58;
             pcm[i] = ParamValidation.sanitizeSample((float) Math.tanh(s * 1.18) * 0.88f);
 
             ph1 += 205.0 / sampleRate;

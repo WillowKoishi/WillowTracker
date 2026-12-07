@@ -594,7 +594,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                     seekActiveOrdinal[j]);
             long elapsed = targetFrame - seekActiveFrame[j];
             if (elapsed > 0L) {
-                v.advanceSilent(elapsed);
+                v.advanceSilent(elapsed, config.sampleRate());
             }
         }
     }

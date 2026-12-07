@@ -16,7 +16,9 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
+import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -149,7 +151,7 @@ public final class WillowTrackerEditorMain {
         statusLeft.setFont(RetroTrackerStyle.FONT_MONO_SM);
         statusLeft.setForeground(RetroTrackerStyle.COL_NOTE);
 
-        JLabel statusRight = new JLabel("快捷键: 方向键移动 | Z-M/Q-U 键盘录入 | Del删音 | [/]八度 | 空格播放/暂停 | F5整曲 | F6本段 | F8停止");
+        JLabel statusRight = new JLabel("快捷键: 方向键 | Z-M/Q-U录入 | Del删音 | Cmd/Ctrl+Z撤销 | 空格播/停 | F5整曲 | F6本段 | F8停止");
         statusRight.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         statusRight.setForeground(RetroTrackerStyle.TEXT_DIM);
 
@@ -168,6 +170,18 @@ public final class WillowTrackerEditorMain {
                 model::stopPlayback);
         bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "togglePlay",
                 console::togglePlayPause);
+
+        // Undo / Redo shortcuts (Cmd+Z / Cmd+Shift+Z on macOS, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z on Win/Linux)
+        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask), "undoEdit", () -> {
+            if (model.undo()) { console.syncUndoRedoButtons(); matrix.invalidateCache(); }
+        });
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask | InputEvent.SHIFT_DOWN_MASK), "redoEditShift", () -> {
+            if (model.redo()) { console.syncUndoRedoButtons(); matrix.invalidateCache(); }
+        });
+        bindGlobalKey(root, KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuMask), "redoEditY", () -> {
+            if (model.redo()) { console.syncUndoRedoButtons(); matrix.invalidateCache(); }
+        });
 
         root.add(console, BorderLayout.NORTH);
         root.add(lowerDeck, BorderLayout.CENTER);

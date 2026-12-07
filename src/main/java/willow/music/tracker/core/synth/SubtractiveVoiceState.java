@@ -81,10 +81,19 @@ public final class SubtractiveVoiceState {
         filterEnv.release();
     }
 
-    public void advanceSilent(long frames) {
+    public void advanceSilent(long frames, SubtractivePatchDef patch, double baseFreqHz, int sampleRate) {
         ampEnv.advanceSilent(frames);
         filterEnv.advanceSilent(frames);
         vibratoLfo.advanceSilent(frames);
+        final double invSr = 1.0 / Math.max(1, sampleRate);
+        for (int i = 0; i < MAX_OSC; i++) {
+            SubtractivePatchDef.OscSlot slot = patch.oscillator(i);
+            if (slot.enabled() && slot.gain() > 0.0f) {
+                double dt = Math.min(0.49, baseFreqHz * oscFreqFactors[i] * invSr);
+                double nextPh = phases[i] + dt * frames;
+                phases[i] = nextPh - Math.floor(nextPh);
+            }
+        }
     }
 
     public boolean isActive() {

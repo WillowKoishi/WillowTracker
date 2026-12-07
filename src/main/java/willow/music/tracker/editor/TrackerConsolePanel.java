@@ -83,6 +83,8 @@ public final class TrackerConsolePanel extends JPanel {
     private final JToggleButton viewMatrixBtn = RetroTrackerStyle.retroToggle("■ 步进矩阵", RetroTrackerStyle.COL_NOTE);
     private final JToggleButton viewSynthBtn = RetroTrackerStyle.retroToggle("◆ 音色合成器", RetroTrackerStyle.COL_INST);
     private final JToggleButton viewAutoBtn = RetroTrackerStyle.retroToggle("▲ 自动化曲线", RetroTrackerStyle.COL_VOL);
+    private final JButton undoBtn = RetroTrackerStyle.retroButton("撤销");
+    private final JButton redoBtn = RetroTrackerStyle.retroButton("重做");
 
     private boolean suppressSelectionEvents = false;
 
@@ -106,12 +108,12 @@ public final class TrackerConsolePanel extends JPanel {
         gc.weighty = 1.0;
 
         gc.gridx = 0;
-        gc.weightx = 0.31;
+        gc.weightx = 0.34;
         gc.insets = new Insets(0, 0, 0, 6);
         add(buildLeftOrderAndTransport(), gc);
 
         gc.gridx = 1;
-        gc.weightx = 0.39;
+        gc.weightx = 0.36;
         gc.insets = new Insets(0, 0, 0, 6);
         add(buildCenterScopeAndBuses(), gc);
 
@@ -131,10 +133,10 @@ public final class TrackerConsolePanel extends JPanel {
                 RetroTrackerStyle.raisedBevel(),
                 BorderFactory.createEmptyBorder(4, 5, 4, 5)));
 
-        // Left sub-pane: Order List (widened so full Chinese section names fit with zero horizontal scroll clipping)
+        // Left sub-pane: Order List (balanced width so both section names & BPM/transport buttons fit with zero clipping)
         JPanel orderPane = new JPanel(new BorderLayout(0, 3));
         orderPane.setBackground(RetroTrackerStyle.BG_PANEL);
-        orderPane.setPreferredSize(new Dimension(218, 180));
+        orderPane.setPreferredSize(new Dimension(196, 180));
         JLabel ordTitle = sectionLabel("乐段序列 (点击跳转)");
         orderPane.add(ordTitle, BorderLayout.NORTH);
 
@@ -189,11 +191,15 @@ public final class TrackerConsolePanel extends JPanel {
         JPanel trans = new JPanel(new GridLayout(2, 2, 4, 4));
         trans.setBackground(RetroTrackerStyle.BG_PANEL);
         JButton playSongBtn = RetroTrackerStyle.retroButton("▶ 整曲 F5", RetroTrackerStyle.COL_VOL);
+        playSongBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         playSongBtn.addActionListener(e -> playFromTick(0L));
         JButton playCurBtn = RetroTrackerStyle.retroButton("▶ 本段 F6", RetroTrackerStyle.COL_NOTE);
+        playCurBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         playCurBtn.addActionListener(e -> playFromTick(matrix.currentOrder() * model.ppq() * 16L));
         JButton stopBtn = RetroTrackerStyle.retroButton("⏹ 停止 F8");
+        stopBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         stopBtn.addActionListener(e -> { model.stopPlayback(); matrix.requestFocusInWindow(); });
+        recBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         recBtn.setSelected(true);
         recBtn.addActionListener(e -> {
             matrix.setEditMode(recBtn.isSelected());
@@ -233,7 +239,7 @@ public final class TrackerConsolePanel extends JPanel {
         c.gridx = 1;
         c.weightx = 0.56;
         c.insets = new Insets(0, 0, 2, 0);
-        crtDeck.add(sectionLabel("立体声示波器 (170ms · 48kHz)"), c);
+        crtDeck.add(sectionLabel("立体声示波器 (40ms · 48kHz)"), c);
 
         c.gridy = 1;
         c.weighty = 1.0;
@@ -329,14 +335,23 @@ public final class TrackerConsolePanel extends JPanel {
         viewRow.add(viewAutoBtn);
         bottom.add(viewRow);
 
-        JPanel fileRow = new JPanel(new GridLayout(1, 5, 3, 0));
+        JPanel fileRow = new JPanel(new GridLayout(1, 7, 2, 0));
         fileRow.setBackground(RetroTrackerStyle.BG_PANEL);
+
+        undoBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        undoBtn.setToolTipText("撤销上一步编辑 (Cmd/Ctrl+Z)");
+        undoBtn.addActionListener(e -> { model.undo(); syncUndoRedoButtons(); matrix.requestFocusInWindow(); });
+
+        redoBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        redoBtn.setToolTipText("重做编辑 (Cmd/Ctrl+Shift+Z)");
+        redoBtn.addActionListener(e -> { model.redo(); syncUndoRedoButtons(); matrix.requestFocusInWindow(); });
+
         JButton bVq = RetroTrackerStyle.retroButton("VQ全曲");
         bVq.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         bVq.setToolTipText("加载 152 小节 Veridis Quo 完整还原版");
         bVq.addActionListener(e -> cb.onLoadVeridisQuo());
 
-        JButton bOrig = RetroTrackerStyle.retroButton("原创曲");
+        JButton bOrig = RetroTrackerStyle.retroButton("原创");
         bOrig.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         bOrig.setToolTipText("加载 WillowTracker 原创 5-Bus 示范曲");
         bOrig.addActionListener(e -> cb.onLoadOriginal());
@@ -353,6 +368,8 @@ public final class TrackerConsolePanel extends JPanel {
         bWav.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         bWav.addActionListener(e -> cb.onExportWav());
 
+        fileRow.add(undoBtn);
+        fileRow.add(redoBtn);
         fileRow.add(bVq);
         fileRow.add(bOrig);
         fileRow.add(bMidi);
@@ -423,6 +440,14 @@ public final class TrackerConsolePanel extends JPanel {
         int totBars = Math.max(1, (int) (model.lengthTicks() / barTicks));
         posValLbl.setText(String.format("%03d/%03d", Math.min(curBar, totBars), totBars));
         recBtn.setSelected(matrix.isEditMode());
+        syncUndoRedoButtons();
+    }
+
+    public void syncUndoRedoButtons() {
+        undoBtn.setEnabled(model.canUndo());
+        redoBtn.setEnabled(model.canRedo());
+        undoBtn.setForeground(model.canUndo() ? RetroTrackerStyle.COL_NOTE : RetroTrackerStyle.TEXT_EMPTY);
+        redoBtn.setForeground(model.canRedo() ? RetroTrackerStyle.COL_INST : RetroTrackerStyle.TEXT_EMPTY);
     }
 
     private void refreshAllFromModel() {
@@ -657,14 +682,15 @@ public final class TrackerConsolePanel extends JPanel {
             g2.setColor(RetroTrackerStyle.TEXT_DIM);
             g2.drawString(scaleTxt, gx + gw - 3 - fm.stringWidth(scaleTxt), gy + 11);
 
-            // Row 3 & 4: Compact crisp telemetry readouts (render time, xruns, voices, heap/alloc)
+            // Row 3 & 4: Honest telemetry (render latency, real hardware underruns vs deadline misses, voices, heap/alloc)
             int yRow3 = h - 21;
             int yRow4 = h - 7;
             g2.setColor(RetroTrackerStyle.COL_SCOPE_R);
-            g2.drawString(String.format("块 %.2f/%.0fms", pf.renderMs(), pf.budgetMs()), 6, yRow3);
-            String xrunTxt = String.format("欠载:%d", pf.xrunCount());
-            g2.setColor(pf.xrunCount() > 0 ? RetroTrackerStyle.COL_ACCENT_RED : RetroTrackerStyle.COL_ROW_BAR);
-            g2.drawString(xrunTxt, Math.max(110, w - 6 - fm.stringWidth(xrunTxt)), yRow3);
+            g2.drawString(String.format("块 %.1f/%.0fms", pf.renderMs(), pf.budgetMs()), 6, yRow3);
+            String errTxt = String.format("欠载:%d 超:%d", pf.hardwareUnderrunCount(), pf.renderDeadlineMissCount());
+            g2.setColor((pf.hardwareUnderrunCount() > 0 || pf.renderDeadlineMissCount() > 0)
+                    ? RetroTrackerStyle.COL_ACCENT_RED : RetroTrackerStyle.COL_ROW_BAR);
+            g2.drawString(errTxt, Math.max(96, w - 6 - fm.stringWidth(errTxt)), yRow3);
 
             g2.setColor(RetroTrackerStyle.COL_INST);
             g2.drawString(String.format("复音 %02d/%02d", pf.activeVoices(), pf.maxVoices()), 6, yRow4);
@@ -729,7 +755,7 @@ public final class TrackerConsolePanel extends JPanel {
             g2.drawString("R", 8, halfH + 14);
             EditorProjectModel.PerfSnapshot pf = model.perfSnapshot();
             String bufTxt = pf.running()
-                    ? String.format("缓冲 %.0f%%", pf.bufferFillPct())
+                    ? String.format("缓冲 %.0f%% (低%.0f%%)", pf.bufferFillPct(), pf.minBufferFillPct())
                     : String.format("缓冲 %.0fms", pf.bufferCapacityMs());
             g2.setColor(RetroTrackerStyle.COL_ROW_BAR);
             g2.drawString(bufTxt, Math.max(24, scopeW - 6 - fm.stringWidth(bufTxt)), 14);
