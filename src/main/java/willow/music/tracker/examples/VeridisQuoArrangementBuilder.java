@@ -148,8 +148,8 @@ public final class VeridisQuoArrangementBuilder {
         mb.addArrangement(phrase(6, "snare_2_4", 88 * BAR_TICKS, 24));
         mb.addArrangement(phrase(6, "snare_2_4", 120 * BAR_TICKS, 32));  // 120..152
 
-        // Track 7: Closed Hi-Hat (soft pocket 24..88, tight choke groove 88..112 & 120..152; SILENT 112..120!)
-        mb.addArrangement(phrase(7, "hat_closed_soft", 24 * BAR_TICKS, 56));    // 24..80
+        // Closed hat emerges under the existing rhythm fade at order 04 (~36.29s), not order 06.
+        mb.addArrangement(phrase(7, "hat_closed_soft", 16 * BAR_TICKS, 64));    // 16..80
         mb.addArrangement(phrase(7, "hat_closed_groove", 88 * BAR_TICKS, 64));  // 88..152
 
         // Track 8: Open Hi-Hat (off-beat lift 88..112 & 120..152; SILENT 112..120!)

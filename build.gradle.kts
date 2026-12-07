@@ -105,3 +105,12 @@ tasks.register<JavaExec>("runVeridisQuoFaithful") {
     mainClass.set("willow.music.tracker.examples.VeridisQuoFaithfulDemoMain")
     args(layout.buildDirectory.dir("demos/veridis_quo_faithful").get().asFile.absolutePath, "true")
 }
+
+tasks.register<JavaExec>("runV6Export") {
+    group = "demo"
+    description = "Export V6 Float32 Full Mix, pre-limiter stems, dry comparison, and isolated presets."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("willow.music.tracker.examples.V6AudioExportMain")
+    args(providers.gradleProperty("v6Output").getOrElse(layout.buildDirectory.dir("demos/v6").get().asFile.absolutePath),
+        "345.1866666667", "true", "true")
+}

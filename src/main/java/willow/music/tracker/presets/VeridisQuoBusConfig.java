@@ -7,6 +7,8 @@ import willow.music.tracker.core.dsp.PhaserEffect;
 import willow.music.tracker.core.dsp.SaturationEffect;
 import willow.music.tracker.core.dsp.StereoDelayEffect;
 import willow.music.tracker.core.sequencer.BusDef;
+import willow.music.tracker.core.dsp.EffectSpec;
+import static willow.music.tracker.core.dsp.EffectSpec.Kind.*;
 
 import java.util.List;
 
@@ -30,44 +32,64 @@ public final class VeridisQuoBusConfig {
 
     public static List<BusDef> fiveIsolatedBuses(double bpm) {
         // Foreground Lead: clean HPF only (no 340 Hz notch!), intimate Chorus + Delay + silky Reverb
-        BusDef melody = new BusDef(0, BUS_MELODY, 1.0f, List.of(
-                () -> BiquadEqEffect.hpf(160.0f),
-                () -> BiquadEqEffect.lpf(10500.0f),
-                () -> new ChorusEffect(0.24f, 16.5f, 2.2f, 0.25f, 0.25),
-                () -> StereoDelayEffect.bpmSynced(bpm, 0.75, 0.5, 0.30f, 6400.0f, 0.20f, true),
-                () -> new FdnReverbEffect(2.8f, 0.28f, 0.28f)
+        BusDef melody = BusDef.withEffects(0, BUS_MELODY, 1.0f, List.of(
+                new EffectSpec(HPF,160),
+                new EffectSpec(LPF,10500),
+                new EffectSpec(CHORUS,.24,16.5,2.2,.25,.25),
+                new EffectSpec(BPM_DELAY,bpm,.75,.5,.30,6400,.20,1),
+                new EffectSpec(REVERB,2.8,.28,.28)
         ));
 
         // Midground Cathedral Pipes: clean natural midrange (no 175 Hz pileup, no 350 Hz hole!)
-        BusDef harmony = new BusDef(1, BUS_HARMONY, 1.0f, List.of(
-                () -> BiquadEqEffect.hpf(55.0f),
-                () -> BiquadEqEffect.lpf(9200.0f),
-                () -> new ChorusEffect(0.19f, 20.0f, 2.4f, 0.30f, 0.26),
-                () -> new FdnReverbEffect(3.4f, 0.28f, 0.34f)
+        BusDef harmony = BusDef.withEffects(1, BUS_HARMONY, 1.0f, List.of(
+                new EffectSpec(HPF,55),
+                new EffectSpec(LPF,9200),
+                new EffectSpec(CHORUS,.19,20,2.4,.30,.26),
+                new EffectSpec(REVERB,3.4,.28,.34)
         ));
 
         // Solid Analog Bass Anchor: warm saturation + open 1.35 kHz LPF (preserves 250-500 Hz warmth!)
-        BusDef bass = new BusDef(2, BUS_BASS, 1.0f, List.of(
-                () -> new SaturationEffect(1.28f, 0.24f, true),
-                () -> BiquadEqEffect.lpf(1350.0f)
+        BusDef bass = BusDef.withEffects(2, BUS_BASS, 1.0f, List.of(
+                new EffectSpec(SATURATION,1.28,.24,1),
+                new EffectSpec(LPF,1350)
         ));
 
         // Balanced Modulation Horizon (Juno-60 Arp + Prophet-5 Pad): controlled Phaser (fb=0.40, wet=0.48)
         // preserves center focus (Breakdown L/R corr ~0.73, Side/Mid ~-8 dB) and sub-octave Arp warmth!
-        BusDef modulation = new BusDef(3, BUS_MODULATION, 1.0f, List.of(
-                () -> BiquadEqEffect.hpf(42.0f),
-                () -> BiquadEqEffect.lpf(6800.0f),
-                () -> new PhaserEffect(8, 0.16f, 280.0f, 3800.0f, 0.40f, 0.48f, 1.0 / 7.0),
-                () -> StereoDelayEffect.bpmSynced(bpm, 0.5, 0.75, 0.30f, 5400.0f, 0.16f, true),
-                () -> new FdnReverbEffect(3.1f, 0.32f, 0.24f)
+        BusDef modulation = BusDef.withEffects(3, BUS_MODULATION, 1.0f, List.of(
+                new EffectSpec(HPF,42),
+                new EffectSpec(LPF,6800),
+                new EffectSpec(PHASER,8,.16,280,3800,.40,.48,1.0/7),
+                new EffectSpec(BPM_DELAY,bpm,.5,.75,.30,5400,.16,1),
+                new EffectSpec(REVERB,3.1,.32,.24)
         ));
 
         // Uncompressed French House Drums with solid 52 Hz sub support & silky 9.2 kHz hat ceiling
-        BusDef rhythm = new BusDef(4, BUS_RHYTHM, 1.0f, List.of(
-                () -> BiquadEqEffect.peaking(51.5f, 1.20f, 3.1f),
-                () -> BiquadEqEffect.lpf(9200.0f)
+        BusDef rhythm = BusDef.withEffects(4, BUS_RHYTHM, 1.0f, List.of(
+                new EffectSpec(PEAK,51.5,1.2,3.1),
+                new EffectSpec(LPF,9200)
         ));
 
-        return List.of(melody, harmony, bass, modulation, rhythm);
+        List<BusDef> result = List.of(melody,harmony,bass,modulation,rhythm);
+        String override = System.getProperty("willow.busConfig");
+        if (override == null || override.isBlank()) return result;
+        try {
+            java.util.Map<Integer,List<EffectSpec>> changes = new java.util.LinkedHashMap<>();
+            for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(override))) {
+                String text = line.trim(); if (text.isEmpty() || text.startsWith("#")) continue;
+                String[] parts = text.split("\\s+",3);
+                if (!parts[0].equals("BUS_FX") && !parts[0].equals("BUS_DRY")) throw new IllegalArgumentException("Expected BUS_FX or BUS_DRY");
+                int index = Integer.parseInt(parts[1]);
+                if (index < 0 || index >= result.size()) throw new IllegalArgumentException("Invalid bus index");
+                List<EffectSpec> effects = changes.computeIfAbsent(index,k -> new java.util.ArrayList<>());
+                if (parts[0].equals("BUS_FX")) effects.add(EffectSpec.parse(parts[2]));
+            }
+            List<BusDef> adjusted = new java.util.ArrayList<>(result);
+            for (var entry : changes.entrySet()) {
+                BusDef original = result.get(entry.getKey());
+                adjusted.set(entry.getKey(),BusDef.withEffects(original.index(),original.name(),original.initialGain(),entry.getValue()));
+            }
+            return List.copyOf(adjusted);
+        } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
     }
 }

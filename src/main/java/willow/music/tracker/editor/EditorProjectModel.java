@@ -82,6 +82,7 @@ public final class EditorProjectModel {
             TempoMap tempoMap,
             long lengthTicks,
             long loopEndTick,
+            List<BusDef> buses,
             List<TrackDef> tracks,
             Map<String, InstrumentDef> instruments,
             Map<String, Pattern> patterns,
@@ -391,16 +392,9 @@ public final class EditorProjectModel {
         if (loopEnabled && loopEndTick > loopStartTick) {
             mb.loop(loopStartTick, loopEndTick);
         }
-        // Refresh bus DSP chains cleanly at current BPM
-        List<BusDef> veridisBuses = VeridisQuoBusConfig.fiveIsolatedBuses(bpm);
-        Map<String, BusDef> fxTemplates = new LinkedHashMap<>();
-        for (BusDef vb : veridisBuses) fxTemplates.put(vb.name(), vb);
-
         for (int i = 0; i < buses.size(); i++) {
             BusDef b = buses.get(i);
-            BusDef tmpl = fxTemplates.get(b.name());
-            mb.addBus(new BusDef(i, b.name(), busFaderGains[i],
-                    tmpl != null ? tmpl.effectFactories() : b.effectFactories()));
+            mb.addBus(b.withIndexAndGain(i,busFaderGains[i]));
         }
         for (InstrumentDef inst : instruments.values()) mb.addInstrument(inst);
         for (TrackDef t : tracks) mb.addTrack(t);
@@ -739,6 +733,7 @@ public final class EditorProjectModel {
     private ProjectSnapshot captureSnapshot() {
         return new ProjectSnapshot(
                 bpm, tempoMap, lengthTicks, loopEndTick,
+                List.copyOf(buses),
                 List.copyOf(tracks),
                 new LinkedHashMap<>(instruments),
                 new LinkedHashMap<>(patterns),
@@ -759,6 +754,7 @@ public final class EditorProjectModel {
         this.tempoMap = snap.tempoMap();
         this.lengthTicks = snap.lengthTicks();
         this.loopEndTick = snap.loopEndTick();
+        this.buses.clear(); this.buses.addAll(snap.buses());
         this.tracks.clear();
         this.tracks.addAll(snap.tracks());
         this.instruments.clear();
@@ -798,6 +794,11 @@ public final class EditorProjectModel {
         pushUndoState();
         double ratio = clamped / Math.max(1.0, this.bpm);
         this.bpm = clamped;
+        for (int i=0;i<buses.size();i++) {
+            BusDef bus = buses.get(i);
+            if (!bus.effectSpecs().isEmpty()) buses.set(i,BusDef.withEffects(i,bus.name(),bus.initialGain(),
+                    bus.effectSpecs().stream().map(s -> s.withTempo(clamped)).toList()));
+        }
         if (this.tempoMap == null || this.tempoMap.changes().size() <= 1) {
             this.tempoMap = TempoMap.constant(clamped);
         } else {
@@ -903,6 +904,15 @@ public final class EditorProjectModel {
         notifyChanged();
     }
 
+    public synchronized void setBusEffects(int busIndex, List<willow.music.tracker.core.dsp.EffectSpec> effects) {
+        if (busIndex < 0 || busIndex >= buses.size()) throw new IllegalArgumentException("Invalid bus index");
+        if (effects.size() > 32) throw new IllegalArgumentException("At most 32 effects per bus");
+        pushUndoState();
+        BusDef bus = buses.get(busIndex);
+        buses.set(busIndex,BusDef.withEffects(busIndex,bus.name(),bus.initialGain(),effects));
+        hotReloadIfPlaying(); notifyChanged();
+    }
+
     public synchronized void assignTrackInstrument(int trackIndex, String instrumentId) {
         if (trackIndex < 0 || trackIndex >= tracks.size() || !instruments.containsKey(instrumentId)) return;
         pushUndoState();
@@ -967,8 +977,8 @@ public final class EditorProjectModel {
         ModuleData bounce = nonLoop.build();
 
         WillowTrackerPlayer offline = new WillowTrackerPlayer(bounce, config);
-        double sec = (bounce.lengthTicks() / (double) bounce.ppq()) * (60.0 / bpm) + 3.8;
-        int totalFrames = (int) Math.ceil(sec * config.sampleRate());
+        long endFrame = bounce.tempoMap().compile(config.sampleRate(),bounce.ppq()).tickToFrame(bounce.lengthTicks());
+        int totalFrames = Math.toIntExact(endFrame + (long) Math.ceil(3.8 * config.sampleRate()));
         float[] l = new float[totalFrames];
         float[] r = new float[totalFrames];
         int block = config.internalBlockSize();

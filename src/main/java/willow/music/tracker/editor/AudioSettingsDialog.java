@@ -33,6 +33,8 @@ final class AudioSettingsDialog {
         options.add(new JLabel("波形 OFF / MASTER / TRACKS（仅矩阵可见时采逐轨）")); options.add(scope);
         options.add(timing);
         JButton apply = new JButton("应用（输出参数变化会主动重启播放）"); options.add(apply);
+        JButton effects = new JButton("编辑总线混响 / Phaser / EQ / 效果链");
+        effects.addActionListener(e -> BusEffectEditorDialog.show(dialog,model)); options.add(effects);
         JTextArea report = new JTextArea(22,100);
         report.setEditable(false); report.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
         report.setText(model.performanceReport());

@@ -52,6 +52,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     private final AtomicLongArray trackStatusWords;
     private final TimingStats blockTimings = new TimingStats();
     private volatile boolean renderTimingsEnabled;
+    private int lastInternalFrames;
 
     // Pre-allocated zero-allocation per-track oscilloscope ring buffers (enabled on demand by GUI)
     private final float[][] trackMonoScratch;
@@ -246,6 +247,15 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
 
     public void setRenderTimingsEnabled(boolean enabled) { renderTimingsEnabled = enabled; }
     public TimingStats blockTimings() { return blockTimings; }
+    /** Offline render-owner API. Copy after each render of at most internalBlockSize frames. */
+    public void setStemCaptureEnabled(boolean enabled) { mixer.setStemCapture(enabled); }
+    public void copyLastBusStem(int bus, float[] left, float[] right, int offset, int frames) {
+        if (bus < 0 || bus >= mixer.busCount() || frames < 0 || frames > lastInternalFrames
+                || offset < 0 || offset + frames > left.length || offset + frames > right.length) {
+            throw new IllegalArgumentException("Invalid stem copy range");
+        }
+        mixer.copyBusStem(bus,left,right,offset,frames);
+    }
 
     private void publishTrackStatus() {
         Arrays.fill(trackActiveCounts, 0);
@@ -323,6 +333,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     }
 
     private void renderInternalBlock(float[] outLeft, float[] outRight, int outOffset, int frames) {
+        lastInternalFrames = frames;
         if (!playing) {
             Arrays.fill(outLeft, outOffset, outOffset + frames, 0.0f);
             Arrays.fill(outRight, outOffset, outOffset + frames, 0.0f);

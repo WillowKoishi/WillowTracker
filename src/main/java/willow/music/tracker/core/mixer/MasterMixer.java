@@ -72,6 +72,10 @@ public final class MasterMixer {
     public int busCount() {
         return buses.length;
     }
+    public void setStemCapture(boolean enabled) { for (BusChannel bus : buses) bus.setStemCapture(enabled); }
+    public void copyBusStem(int bus, float[] left, float[] right, int offset, int frames) {
+        buses[bus].copyStem(left,right,offset,frames,headroomGain);
+    }
 
     public int busIndexByName(String busName) {
         Integer idx = busNameToIndex.get(busName);

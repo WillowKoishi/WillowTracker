@@ -18,6 +18,11 @@ public final class VeridisQuoPresets {
     }
 
     private static ModuleData loadBank() {
+        String override = System.getProperty("willow.presetBank");
+        if (override != null && !override.isBlank()) {
+            try { return TextModuleCodec.decode(java.nio.file.Files.readString(java.nio.file.Path.of(override))); }
+            catch (IOException ex) { throw new UncheckedIOException(ex); }
+        }
         try (InputStream input = VeridisQuoPresets.class.getResourceAsStream("veridis_quo.wtk.txt")) {
             if (input == null) {
                 throw new IllegalStateException("Missing Veridis Quo preset resource");
