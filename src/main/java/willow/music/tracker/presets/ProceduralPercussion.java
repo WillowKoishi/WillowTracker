@@ -30,12 +30,18 @@ public final class ProceduralPercussion {
      * and crisp 1.6 kHz warm beater transient for buoyant rhythmic elasticity.
      */
     public static InstrumentDef kick(int sampleRate, long seed) {
+        return kick(sampleRate, seed, 142.0, 51.0, 20.0, 215.0);
+    }
+
+    /** Pitch glide and amplitude decay times are in milliseconds (five time constants). */
+    public static InstrumentDef kick(int sampleRate, long seed, double startHz, double endHz,
+                                     double glideMs, double decayMs) {
         int frames = (int) Math.ceil(sampleRate * 0.46);
         float[] pcm = new float[frames];
-        double freq = 142.0;
-        double targetFreq = 51.0;
-        double pitchCoeff = Math.exp(-5.0 / (sampleRate * 0.020));
-        double ampCoeff = Math.exp(-5.0 / (sampleRate * 0.215));
+        double freq = startHz;
+        double targetFreq = endHz;
+        double pitchCoeff = Math.exp(-5.0 / (sampleRate * (glideMs * 0.001)));
+        double ampCoeff = Math.exp(-5.0 / (sampleRate * (decayMs * 0.001)));
         double punchCoeff = Math.exp(-5.0 / (sampleRate * 0.044));
         double clickCoeff = Math.exp(-5.0 / (sampleRate * 0.0045));
         double phase = 0.0;

@@ -254,7 +254,7 @@ class CoreCorrectnessAndStemIsolationTest {
         assertEquals(0.0f, renderSoloStemPeak(mod, cfg, VeridisQuoBusConfig.BUS_MELODY, 114, 1.0));
         assertEquals(0.0f, renderSoloStemPeak(mod, cfg, VeridisQuoBusConfig.BUS_HARMONY, 114, 1.0));
         assertEquals(0.0f, renderSoloStemPeak(mod, cfg, VeridisQuoBusConfig.BUS_BASS, 114, 1.0));
-        assertEquals(0.0f, renderSoloStemPeak(mod, cfg, VeridisQuoBusConfig.BUS_RHYTHM, 114, 1.0));
+        assertTrue(renderSoloStemPeak(mod, cfg, VeridisQuoBusConfig.BUS_RHYTHM, 114, 1.0) > 0.01f);
         assertTrue(renderSoloStemPeak(mod, cfg, VeridisQuoBusConfig.BUS_MODULATION, 114, 1.2) > 0.04f);
 
         // Climax II Return (Bar 124, ~04:38): all 5 buses back in full force

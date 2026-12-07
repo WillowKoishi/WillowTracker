@@ -36,11 +36,17 @@ public final class VeridisQuoArrangementBuilder {
 
     public static final int PPQ = 960;
     /** Exact measured tempo of the reference recording (152 bars = 341.25 s + ~3.6 s natural reverb tail ≈ 345 s). */
-    public static final double BPM = 106.90;
+    public static final double BPM = 106.893;
     public static final long BAR_TICKS = PPQ * 4L;         // 3840
     public static final long CYCLE_TICKS = BAR_TICKS * 4L; // 15360 (4-bar harmonic cycle)
     public static final long STEP_16 = PPQ / 4L;           // 240
     public static final int TOTAL_BARS = 152;
+
+    private static final long LEAD_IN_TICKS = 624L;
+
+    private static ArrangementEntry phrase(int track, String pattern, long start, int repeats) {
+        return new ArrangementEntry(track, pattern, LEAD_IN_TICKS + start, repeats);
+    }
 
     private VeridisQuoArrangementBuilder() {
     }
@@ -66,23 +72,23 @@ public final class VeridisQuoArrangementBuilder {
                 .addInstrument(VeridisQuoPresets.analogBass())
                 .addInstrument(VeridisQuoPresets.resonantArp())
                 .addInstrument(VeridisQuoPresets.phaserPad())
-                .addInstrument(ProceduralPercussion.kick(sampleRate, seed))
+                .addInstrument(ProceduralPercussion.kick(sampleRate, seed, 210.0, 51.7, 36.0, 308.0))
                 .addInstrument(ProceduralPercussion.snare(sampleRate, seed))
-                .addInstrument(ProceduralPercussion.closedHat(sampleRate, seed))
-                .addInstrument(ProceduralPercussion.openHat(sampleRate, seed))
+                .addInstrument(VeridisQuoPresets.closedHat())
+                .addInstrument(VeridisQuoPresets.openHat())
                 .addInstrument(ProceduralPercussion.auxTransition(sampleRate, seed));
 
         // 10 Tracks mapped across 5 isolated buses — natural analog headroom (~-15.2 dBFS RMS, cohesive stereo)
-        mb.addTrack(new TrackDef(0, "FM 长笛主奏", VeridisQuoBusConfig.BUS_MELODY, "vq_fm_flute", 0.68f, -0.11f, 6))
-                .addTrack(new TrackDef(1, "FM 管风琴和弦", VeridisQuoBusConfig.BUS_HARMONY, "vq_fm_pipes", 0.72f, 0.11f, 8))
-                .addTrack(new TrackDef(2, "Minimoog 低音", VeridisQuoBusConfig.BUS_BASS, "vq_analog_bass", 0.48f, 0.0f, 2))
-                .addTrack(new TrackDef(3, "Juno-60 共振琶音", VeridisQuoBusConfig.BUS_MODULATION, "vq_resonant_arp", 1.08f, -0.17f, 6))
-                .addTrack(new TrackDef(4, "Prophet-5 相位铺底", VeridisQuoBusConfig.BUS_MODULATION, "vq_phaser_pad", 0.40f, 0.17f, 8))
-                .addTrack(new TrackDef(5, "复古底鼓 Kick", VeridisQuoBusConfig.BUS_RHYTHM, "vq_kick", 1.54f, 0.0f, 2))
+        mb.addTrack(VeridisQuoPresets.track(0))
+                .addTrack(VeridisQuoPresets.track(1))
+                .addTrack(VeridisQuoPresets.track(2))
+                .addTrack(VeridisQuoPresets.track(3))
+                .addTrack(VeridisQuoPresets.track(4))
+                .addTrack(new TrackDef(5, "复古底鼓 Kick", VeridisQuoBusConfig.BUS_RHYTHM, "vq_kick", 1.38f, 0.0f, 2))
                 .addTrack(new TrackDef(6, "温暖军鼓 Snare", VeridisQuoBusConfig.BUS_RHYTHM, "vq_snare", 1.08f, 0.07f, 4))
-                .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 0.80f, -0.20f, 4))
-                .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.90f, 0.21f, 4))
-                .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.46f, 0.0f, 2));
+                .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 1.10f, -0.13f, 4))
+                .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.96f, 0.16f, 4))
+                .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2));
 
         // Patterns
         mb.addPattern(buildFluteLeadA())
@@ -103,57 +109,56 @@ public final class VeridisQuoArrangementBuilder {
 
         // Track 0: FM Flute Lead (Bars 0..80, drops out 80..88 pocket, returns 88..112,
         // DROPS OUT 112..120 authentic breakdown, returns 120..152!)
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_a", 0 * BAR_TICKS, 2));   // 0..8   Intro A
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_b", 8 * BAR_TICKS, 2));   // 8..16  Intro B (harmonized)
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_a", 16 * BAR_TICKS, 2));  // 16..24 Pre-groove & Fade-in
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_b", 24 * BAR_TICKS, 2));  // 24..32 Core Groove
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_a", 32 * BAR_TICKS, 2));  // 32..40
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_b", 40 * BAR_TICKS, 2));  // 40..48
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_a", 48 * BAR_TICKS, 2));  // 48..56 Arp enters
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_b", 56 * BAR_TICKS, 6));  // 56..80 Pad blooms
+        mb.addArrangement(phrase(0, "flute_lead_a", 0 * BAR_TICKS, 2));   // 0..8   Intro A
+        mb.addArrangement(phrase(0, "flute_lead_b", 8 * BAR_TICKS, 2));   // 8..16  Intro B (harmonized)
+        mb.addArrangement(phrase(0, "flute_lead_a", 16 * BAR_TICKS, 2));  // 16..24 Pre-groove & Fade-in
+        mb.addArrangement(phrase(0, "flute_lead_b", 24 * BAR_TICKS, 2));  // 24..32 Core Groove
+        mb.addArrangement(phrase(0, "flute_lead_a", 32 * BAR_TICKS, 2));  // 32..40
+        mb.addArrangement(phrase(0, "flute_lead_b", 40 * BAR_TICKS, 2));  // 40..48
+        mb.addArrangement(phrase(0, "flute_lead_a", 48 * BAR_TICKS, 2));  // 48..56 Arp enters
+        mb.addArrangement(phrase(0, "flute_lead_b", 56 * BAR_TICKS, 6));  // 56..80 Pad blooms
         // Bars 80..88: Lead drops out for hypnotic Bass + Arp + Pad pocket
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_b", 88 * BAR_TICKS, 6));  // 88..112 Climax I
+        mb.addArrangement(phrase(0, "flute_lead_b", 88 * BAR_TICKS, 6));  // 88..112 Climax I
         // Bars 112..120 (04:11-04:29): Authentic Breakdown — Lead completely silent!
-        mb.addArrangement(new ArrangementEntry(0, "flute_lead_b", 120 * BAR_TICKS, 8)); // 120..152 Climax II & Outro
+        mb.addArrangement(phrase(0, "flute_lead_b", 120 * BAR_TICKS, 8)); // 120..152 Climax II & Outro
 
         // Track 1: FM Pipes Chords (Bars 0..112, DROPS OUT 112..120 breakdown, returns 120..152!)
-        mb.addArrangement(new ArrangementEntry(1, "pipes_chords_a", 0 * BAR_TICKS, 2));   // 0..8   Open baroque intro
-        mb.addArrangement(new ArrangementEntry(1, "pipes_chords_b", 8 * BAR_TICKS, 18));  // 8..80
-        mb.addArrangement(new ArrangementEntry(1, "pipes_chords_a", 80 * BAR_TICKS, 2));  // 80..88 softer in pocket
-        mb.addArrangement(new ArrangementEntry(1, "pipes_chords_b", 88 * BAR_TICKS, 6));  // 88..112
+        mb.addArrangement(phrase(1, "pipes_chords_a", 0 * BAR_TICKS, 2));   // 0..8   Open baroque intro
+        mb.addArrangement(phrase(1, "pipes_chords_b", 8 * BAR_TICKS, 18));  // 8..80
+        mb.addArrangement(phrase(1, "pipes_chords_a", 80 * BAR_TICKS, 2));  // 80..88 softer in pocket
+        mb.addArrangement(phrase(1, "pipes_chords_b", 88 * BAR_TICKS, 6));  // 88..112
         // Bars 112..120 (04:11-04:29): Authentic Breakdown — Organ chords completely silent!
-        mb.addArrangement(new ArrangementEntry(1, "pipes_chords_b", 120 * BAR_TICKS, 8)); // 120..152
+        mb.addArrangement(phrase(1, "pipes_chords_b", 120 * BAR_TICKS, 8)); // 120..152
 
         // Track 2: Minimoog Analog Bass (whisper 16..20, swells 20..24, solid 24..112, silent 112..120, returns 120..152)
-        mb.addArrangement(new ArrangementEntry(2, "moog_bass", 16 * BAR_TICKS, 24));   // 16..112
-        mb.addArrangement(new ArrangementEntry(2, "moog_bass", 120 * BAR_TICKS, 8));   // 120..152
+        mb.addArrangement(phrase(2, "moog_bass", 16 * BAR_TICKS, 24));   // 16..112
+        mb.addArrangement(phrase(2, "moog_bass", 120 * BAR_TICKS, 8));   // 120..152
 
         // Track 3: Juno-60 Resonant 3-Octave Arp (enters Bar 48, plays SOLO+Pad through Bars 112..120 breakdown!)
-        mb.addArrangement(new ArrangementEntry(3, "juno_arp", 48 * BAR_TICKS, 26));    // 48..152
+        mb.addArrangement(phrase(3, "juno_arp", 48 * BAR_TICKS, 26));    // 48..152
 
         // Track 4: Prophet-5 Sweeping Phaser Pad (swells in Bar 56, carries lush breakdown 112..120!)
-        mb.addArrangement(new ArrangementEntry(4, "prophet_pad", 56 * BAR_TICKS, 24)); // 56..152
+        mb.addArrangement(phrase(4, "prophet_pad", 56 * BAR_TICKS, 24)); // 56..152
 
         // Track 5 & 6: Kick & Snare (whisper 16..20, swell 20..24, full 24..112, SILENT 112..120, return 120..152)
-        mb.addArrangement(new ArrangementEntry(5, "kick_4x4", 16 * BAR_TICKS, 96));    // 16..112
-        mb.addArrangement(new ArrangementEntry(5, "kick_4x4", 120 * BAR_TICKS, 32));   // 120..152
+        mb.addArrangement(phrase(5, "kick_4x4", 16 * BAR_TICKS, 96));    // 16..112
+        mb.addArrangement(phrase(5, "kick_4x4", 120 * BAR_TICKS, 32));   // 120..152
 
-        mb.addArrangement(new ArrangementEntry(6, "snare_2_4", 16 * BAR_TICKS, 96));   // 16..112
-        mb.addArrangement(new ArrangementEntry(6, "snare_2_4", 120 * BAR_TICKS, 32));  // 120..152
+        mb.addArrangement(phrase(6, "snare_2_4", 16 * BAR_TICKS, 64));   // 16..112
+        mb.addArrangement(phrase(6, "snare_2_4", 88 * BAR_TICKS, 24));
+        mb.addArrangement(phrase(6, "snare_2_4", 120 * BAR_TICKS, 32));  // 120..152
 
         // Track 7: Closed Hi-Hat (soft pocket 24..88, tight choke groove 88..112 & 120..152; SILENT 112..120!)
-        mb.addArrangement(new ArrangementEntry(7, "hat_closed_soft", 24 * BAR_TICKS, 64));    // 24..88
-        mb.addArrangement(new ArrangementEntry(7, "hat_closed_groove", 88 * BAR_TICKS, 24));  // 88..112
-        mb.addArrangement(new ArrangementEntry(7, "hat_closed_groove", 120 * BAR_TICKS, 32)); // 120..152
+        mb.addArrangement(phrase(7, "hat_closed_soft", 24 * BAR_TICKS, 56));    // 24..80
+        mb.addArrangement(phrase(7, "hat_closed_groove", 88 * BAR_TICKS, 64));  // 88..152
 
         // Track 8: Open Hi-Hat (off-beat lift 88..112 & 120..152; SILENT 112..120!)
-        mb.addArrangement(new ArrangementEntry(8, "hat_open_offbeat", 88 * BAR_TICKS, 24));   // 88..112
-        mb.addArrangement(new ArrangementEntry(8, "hat_open_offbeat", 120 * BAR_TICKS, 32));  // 120..152
+        mb.addArrangement(phrase(8, "hat_open_offbeat", 88 * BAR_TICKS, 64));   // 88..152
 
         // Track 9: Subtle Aux Filtered Riser before key section arrivals
-        mb.addArrangement(new ArrangementEntry(9, "aux_riser", 23 * BAR_TICKS, 1));    // into Bar 24
-        mb.addArrangement(new ArrangementEntry(9, "aux_riser", 87 * BAR_TICKS, 1));    // into Bar 88
-        mb.addArrangement(new ArrangementEntry(9, "aux_riser", 119 * BAR_TICKS, 1));   // into Bar 120 drop
+        mb.addArrangement(phrase(9, "aux_riser", 23 * BAR_TICKS, 1));    // into Bar 24
+        mb.addArrangement(phrase(9, "aux_riser", 87 * BAR_TICKS, 1));    // into Bar 88
+        mb.addArrangement(phrase(9, "aux_riser", 119 * BAR_TICKS, 1));   // into Bar 120 drop
 
         // ---- Cross-Pattern Automation Curves ----
 
@@ -162,11 +167,11 @@ public final class VeridisQuoArrangementBuilder {
                 .log(48 * BAR_TICKS, 820.0f)
                 .log(56 * BAR_TICKS, 1480.0f)
                 .log(80 * BAR_TICKS, 2150.0f)
-                .log(88 * BAR_TICKS, 2680.0f)
-                .log(112 * BAR_TICKS, 2800.0f)
-                .log(113 * BAR_TICKS, 1650.0f)  // Breakdown starts sparkling & hypnotic
-                .log(119 * BAR_TICKS, 3600.0f)  // Sweeps brightly open into Bar 120 drop!
-                .log(120 * BAR_TICKS, 2950.0f)
+                .log(88 * BAR_TICKS, 1670.0f)
+                .log(112 * BAR_TICKS, 1950.0f)
+                .log(113 * BAR_TICKS, 1880.0f)  // Breakdown starts sparkling & hypnotic
+                .log(119 * BAR_TICKS, 3090.0f)  // Sweeps brightly open into Bar 120 drop!
+                .log(120 * BAR_TICKS, 1740.0f)
                 .log(142 * BAR_TICKS, 2650.0f)
                 .log(152 * BAR_TICKS, 1450.0f)
                 .build());
@@ -175,9 +180,9 @@ public final class VeridisQuoArrangementBuilder {
         mb.addAutomation(AutomationCurve.trackFilterCutoff(2)
                 .log(16 * BAR_TICKS, 170.0f)
                 .log(20 * BAR_TICKS, 230.0f)
-                .log(24 * BAR_TICKS, 320.0f)
-                .log(88 * BAR_TICKS, 360.0f)
-                .log(152 * BAR_TICKS, 320.0f)
+                .log(24 * BAR_TICKS, 390.0f)
+                .log(88 * BAR_TICKS, 435.0f)
+                .log(152 * BAR_TICKS, 390.0f)
                 .build());
 
         // 3. Prophet-5 Pad Filter Motion (Track 4 — silky 1–4.5 kHz shimmer for the 8-stage Phaser!)
@@ -314,7 +319,7 @@ public final class VeridisQuoArrangementBuilder {
         pb.addNote(10 * STEP_16, STEP_16 - 4, 72 + transpose, vel * 0.88f);        // C5 (F-C-F-B)
         pb.addNote(11 * STEP_16, STEP_16 - 4, 77 + transpose, vel * 0.94f);        // F5
         // B4 sustains smoothly across Bar 1 G
-        pb.addNote(12 * STEP_16, 19 * STEP_16, 71 + transpose, vel * 0.88f);
+        pb.addNote(12 * STEP_16, 23 * STEP_16 - 12, 71 + transpose, vel * 0.88f);
 
         // Bar 2: Am -> F/Em pickup
         long b2 = 2 * BAR_TICKS;
@@ -340,7 +345,7 @@ public final class VeridisQuoArrangementBuilder {
         pb.addNote(9 * STEP_16, STEP_16 - 4, 81, vel * 0.94f);         // A5
         pb.addNote(10 * STEP_16, STEP_16 - 4, 76, vel * 0.88f);        // E5
         pb.addNote(11 * STEP_16, STEP_16 - 4, 81, vel * 0.94f);        // A5
-        pb.addNote(12 * STEP_16, 19 * STEP_16, 74, vel * 0.84f);       // D5 sustained across Bar 1
+        pb.addNote(12 * STEP_16, 23 * STEP_16 - 12, 74, vel * 0.84f);       // D5 sustained across Bar 1
 
         long b2 = 2 * BAR_TICKS;
         pb.addNote(b2 + 3 * STEP_16, STEP_16 - 4, 79, vel * 0.96f);    // G5
@@ -354,50 +359,24 @@ public final class VeridisQuoArrangementBuilder {
         pb.addNote(b2 + 12 * STEP_16, 19 * STEP_16, 72, vel * 0.84f);  // C5 sustained across Bar 3
     }
 
-    /**
-     * Authentic open-voiced baroque DX7 Pipes organ chords (transcribed from Intro FFT peaks):
-     * Deep pedal root (D2/G2/A2/F2/E2 in 60-120 Hz) + octave support + open luminous upper triad
-     * without dense 250-500 Hz mid-low clutter!
-     */
     private static Pattern buildPipesChords(boolean richUpperOctave) {
         String id = richUpperOctave ? "pipes_chords_b" : "pipes_chords_a";
         Pattern.Builder pb = Pattern.builder(id, CYCLE_TICKS);
-        float pedalV = richUpperOctave ? 0.76f : 0.74f;
-        float midV = richUpperOctave ? 0.86f : 0.82f;
-        float topV = richUpperOctave ? 0.56f : 0.50f;
-
-        // Bar 0: Dm — Pedal D2(38) + D3(50) + open D4(62), F4(65), A4(69) [+ D5(74)]
-        pb.addNote(0L, BAR_TICKS - 10, 38, pedalV);
-        pb.addNote(0L, BAR_TICKS - 10, 50, midV);
-        addChord(pb, 0L, BAR_TICKS - 10, new int[]{62, 65, 69}, topV);
-        if (richUpperOctave) pb.addNote(0L, BAR_TICKS - 10, 74, topV * 0.72f);
-
-        // Bar 1: G — Pedal G2(43) + G3(55) + open G4(67), B4(71), D5(74)
-        pb.addNote(BAR_TICKS, BAR_TICKS - 10, 43, pedalV);
-        pb.addNote(BAR_TICKS, BAR_TICKS - 10, 55, midV);
-        addChord(pb, BAR_TICKS, BAR_TICKS - 10, new int[]{67, 71, 74}, topV);
-        if (richUpperOctave) pb.addNote(BAR_TICKS, BAR_TICKS - 10, 79, topV * 0.58f);
-
-        // Bar 2: Am — Pedal A2(45) + A3(57) + open C4(60), E4(64), A4(69) [+ C5(72)]
-        pb.addNote(2 * BAR_TICKS, BAR_TICKS - 10, 45, pedalV);
-        pb.addNote(2 * BAR_TICKS, BAR_TICKS - 10, 57, midV * 0.90f);
-        addChord(pb, 2 * BAR_TICKS, BAR_TICKS - 10, new int[]{60, 64, 69}, topV);
-        if (richUpperOctave) pb.addNote(2 * BAR_TICKS, BAR_TICKS - 10, 72, topV * 0.72f);
-
-        // Bar 3a (beats 1-2): F — Pedal F2(41) + F3(53) + open C4(60), F4(65), A4(69)
-        pb.addNote(3 * BAR_TICKS, BAR_TICKS / 2 - 8, 41, pedalV);
-        pb.addNote(3 * BAR_TICKS, BAR_TICKS / 2 - 8, 53, midV);
-        addChord(pb, 3 * BAR_TICKS, BAR_TICKS / 2 - 8, new int[]{60, 65, 69}, topV);
-        if (richUpperOctave) pb.addNote(3 * BAR_TICKS, BAR_TICKS / 2 - 8, 72, topV * 0.68f);
-
-        // Bar 3b (beats 3-4): E/Am — Pedal E2(40) + E3(52) + open C4(60), E4(64), A4(69)
-        long b3b = 3 * BAR_TICKS + BAR_TICKS / 2;
-        pb.addNote(b3b, BAR_TICKS / 2 - 10, 40, pedalV);
-        pb.addNote(b3b, BAR_TICKS / 2 - 10, 52, midV);
-        addChord(pb, b3b, BAR_TICKS / 2 - 10, new int[]{60, 64, 69}, topV);
-        if (richUpperOctave) pb.addNote(b3b, BAR_TICKS / 2 - 10, 72, topV * 0.68f);
-
+        // The upper register stays on A3/C4 over the last two pedal notes.
+        addPipeVoicing(pb, 0L, BAR_TICKS, 38, 62, 65);
+        addPipeVoicing(pb, BAR_TICKS, BAR_TICKS, 43, 59, 62);
+        addPipeVoicing(pb, 2 * BAR_TICKS, BAR_TICKS, 33, 60, 64);
+        addPipeVoicing(pb, 3 * BAR_TICKS, BAR_TICKS / 2, 29, 57, 60);
+        addPipeVoicing(pb, 3 * BAR_TICKS + BAR_TICKS / 2, BAR_TICKS / 2, 28, 57, 60);
         return pb.build();
+    }
+
+    private static void addPipeVoicing(Pattern.Builder pb, long start, long span, int root, int lower, int upper) {
+        long gate = span - 96;
+        pb.addNote(start, gate, root, 0.88f);
+        pb.addNote(start, gate, root + 12, root < 35 ? 0.55f : 0.80f);
+        pb.addNote(start, gate, lower, 0.63f);
+        pb.addNote(start, gate, upper, 0.66f);
     }
 
     /**
@@ -407,9 +386,9 @@ public final class VeridisQuoArrangementBuilder {
         Pattern.Builder pb = Pattern.builder("moog_bass", CYCLE_TICKS);
         pb.addNote(0L, BAR_TICKS - 12, 38, 0.94f);                                 // D2 (73.4 Hz)
         pb.addNote(BAR_TICKS, BAR_TICKS - 12, 43, 0.94f);                          // G2 (98.0 Hz)
-        pb.addNote(2 * BAR_TICKS, BAR_TICKS - 12, 45, 0.92f);                      // A2 (110.0 Hz)
-        pb.addNote(3 * BAR_TICKS, BAR_TICKS / 2 - 10, 41, 0.94f);                  // F2 (87.3 Hz)
-        pb.addNote(3 * BAR_TICKS + BAR_TICKS / 2, BAR_TICKS / 2 - 12, 40, 0.92f);  // E2 (82.4 Hz)
+        pb.addNote(2 * BAR_TICKS, BAR_TICKS - 12, 33, 0.92f);                      // A2 (110.0 Hz)
+        pb.addNote(3 * BAR_TICKS, BAR_TICKS / 2 - 10, 29, 0.94f);                  // F2 (87.3 Hz)
+        pb.addNote(3 * BAR_TICKS + BAR_TICKS / 2, BAR_TICKS / 2 - 12, 28, 0.92f);  // E2 (82.4 Hz)
         return pb.build();
     }
 
@@ -428,7 +407,7 @@ public final class VeridisQuoArrangementBuilder {
                 {40, 52, 64}  // Bar 3b E: E2, E3, E4
         };
         // Organic 3-step polyrhythmic octave wave with rich tenor-octave anchor (D3/G3/A3/F3/E3)
-        int[] patternSeq = {0, 1, 2, 1, 1, 0, 1, 2, 1, 0, 1, 1, 2, 1, 0, 1};
+        int[] patternSeq = {1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0};
         for (int bar = 0; bar < 4; bar++) {
             for (int step = 0; step < 16; step++) {
                 int tripleIdx = (bar < 3) ? bar : (step < 8 ? 3 : 4);
@@ -464,15 +443,15 @@ public final class VeridisQuoArrangementBuilder {
     private static Pattern buildKick4x4() {
         Pattern.Builder pb = Pattern.builder("kick_4x4", BAR_TICKS);
         for (int beat = 0; beat < 4; beat++) {
-            pb.addNote(beat * (long) PPQ, STEP_16, 36, beat == 0 ? 0.96f : 0.92f);
+            pb.addNote(beat * (long) PPQ + PPQ / 2, 2 * STEP_16, 36, beat == 0 ? 0.96f : 0.92f);
         }
         return pb.build();
     }
 
     private static Pattern buildSnare24() {
         Pattern.Builder pb = Pattern.builder("snare_2_4", BAR_TICKS);
-        pb.addNote(1L * PPQ, STEP_16, 38, 0.84f);
-        pb.addNote(3L * PPQ, STEP_16, 38, 0.86f);
+        pb.addNote(1L * PPQ + PPQ / 2, STEP_16, 38, 0.84f);
+        pb.addNote(3L * PPQ + PPQ / 2, STEP_16, 38, 0.86f);
         return pb.build();
     }
 
@@ -480,7 +459,7 @@ public final class VeridisQuoArrangementBuilder {
         Pattern.Builder pb = Pattern.builder("hat_closed_soft", BAR_TICKS);
         for (int step = 0; step < 16; step++) {
             // Crisp silky 16th-note groove bounce: accented off-beat 8ths + gentle 16th ghost shimmer
-            float v = (step % 4 == 2) ? 0.68f : ((step % 4 == 0) ? 0.44f : 0.24f);
+            float v = (step % 4 == 2) ? 0.40f : ((step % 4 == 0) ? 0.14f : 0.11f);
             pb.addNote(step * STEP_16, STEP_16 / 2, 42, v);
         }
         return pb.build();
@@ -490,8 +469,9 @@ public final class VeridisQuoArrangementBuilder {
         Pattern.Builder pb = Pattern.builder("hat_closed_groove", BAR_TICKS);
         // Tight downbeat ticks choke the off-beat Open Hat cleanly (Choke Group 1)
         for (int beat = 0; beat < 4; beat++) {
-            pb.addNote(beat * (long) PPQ, STEP_16 / 2, 42, 0.56f);
-            pb.addNote(beat * (long) PPQ + 3 * STEP_16, STEP_16 / 2, 42, 0.28f);
+            pb.addNote(beat * (long) PPQ + STEP_16, STEP_16 - 12, 42, 0.52f);
+            pb.addNote(beat * (long) PPQ + 2 * STEP_16, STEP_16 - 12, 42, 0.55f);
+            pb.addNote(beat * (long) PPQ + 3 * STEP_16, STEP_16 - 12, 42, 0.30f);
         }
         return pb.build();
     }
@@ -499,7 +479,7 @@ public final class VeridisQuoArrangementBuilder {
     private static Pattern buildOpenHatOffbeat() {
         Pattern.Builder pb = Pattern.builder("hat_open_offbeat", BAR_TICKS);
         for (int beat = 0; beat < 4; beat++) {
-            pb.addNote(beat * (long) PPQ + 2 * STEP_16, 2 * STEP_16 - 20, 46, 0.78f);
+            pb.addNote(beat * (long) PPQ, 2 * STEP_16 - 20, 46, 0.78f);
         }
         return pb.build();
     }
