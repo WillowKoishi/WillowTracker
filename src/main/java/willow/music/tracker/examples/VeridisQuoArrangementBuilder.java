@@ -487,9 +487,10 @@ public final class VeridisQuoArrangementBuilder {
     private static Pattern buildClosedHatSoft() {
         Pattern.Builder pb = Pattern.builder("hat_closed_soft", BAR_TICKS);
         for (int step = 0; step < 16; step++) {
-            // Crisp silky 16th-note groove bounce: accented off-beat 8ths + gentle 16th ghost shimmer
-            float v = (step % 4 == 2) ? 0.40f : ((step % 4 == 0) ? 0.14f : 0.11f);
-            pb.addNote(step * STEP_16, STEP_16 / 2, 42, v);
+            // The off-beat breath accent arrives slightly ahead of the kick; 16th ghosts stay quiet.
+            boolean accent = step % 4 == 2;
+            float v = accent ? 0.95f : ((step % 4 == 0) ? 0.11f : 0.09f);
+            pb.addNote(step * STEP_16 - (accent ? 10 : 0), STEP_16 / 2, 42, v);
         }
         return pb.build();
     }
@@ -498,9 +499,9 @@ public final class VeridisQuoArrangementBuilder {
         Pattern.Builder pb = Pattern.builder("hat_closed_groove", BAR_TICKS);
         // Tight downbeat ticks choke the off-beat Open Hat cleanly (Choke Group 1)
         for (int beat = 0; beat < 4; beat++) {
-            pb.addNote(beat * (long) PPQ + STEP_16, STEP_16 - 12, 42, 0.52f);
-            pb.addNote(beat * (long) PPQ + 2 * STEP_16, STEP_16 - 12, 42, 0.55f);
-            pb.addNote(beat * (long) PPQ + 3 * STEP_16, STEP_16 - 12, 42, 0.30f);
+            pb.addNote(beat * (long) PPQ + STEP_16, STEP_16 - 12, 42, 0.68f);
+            pb.addNote(beat * (long) PPQ + 2 * STEP_16, STEP_16 - 12, 42, 0.72f);
+            pb.addNote(beat * (long) PPQ + 3 * STEP_16, STEP_16 - 12, 42, 0.26f);
         }
         return pb.build();
     }

@@ -3,8 +3,15 @@ package willow.music.tracker.editor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import willow.music.tracker.core.automation.AutomationCurve;
+import willow.music.tracker.core.instrument.AdsrParams;
+import willow.music.tracker.core.instrument.InstrumentDef;
+import willow.music.tracker.core.instrument.Waveform;
+import willow.music.tracker.core.sequencer.ArrangementEntry;
+import willow.music.tracker.core.sequencer.BusDef;
 import willow.music.tracker.core.sequencer.ModuleData;
+import willow.music.tracker.core.sequencer.Pattern;
 import willow.music.tracker.core.sequencer.TempoMap;
+import willow.music.tracker.core.sequencer.TrackDef;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +22,51 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EditorModelTest {
+
+    @Test
+    void outputVolumeControlsScaleChannelsAndExport(@TempDir Path tempDir) throws Exception {
+        InstrumentDef tone = InstrumentDef.builder("tone")
+                .waveform(Waveform.SINE)
+                .gain(0.4f)
+                .ampEnvelope(AdsrParams.of(0, 5, 1, 10))
+                .build();
+        ModuleData shortSong = ModuleData.builder("Volume test")
+                .ppq(960).bpm(120).lengthTicks(3840)
+                .addBus(BusDef.of(0, "main"))
+                .addInstrument(tone)
+                .addTrack(TrackDef.of(0, "tone", "main", "tone", 1))
+                .addPattern(Pattern.builder("note", 3840).addNote(0, 960, 69, 0.8f).build())
+                .addArrangement(ArrangementEntry.of(0, "note", 0))
+                .build();
+        EditorProjectModel model = new EditorProjectModel();
+        model.loadModule(shortSong);
+
+        Path unity = tempDir.resolve("unity.wav");
+        model.exportWav(unity);
+        model.setMasterVolume(0.5f);
+        model.setLeftVolume(0.5f);
+        model.setRightVolume(0.0f);
+        Path attenuated = tempDir.resolve("attenuated.wav");
+        model.exportWav(attenuated);
+
+        byte[] before = Files.readAllBytes(unity);
+        byte[] after = Files.readAllBytes(attenuated);
+        double beforeLeft = channelRms(before, 0);
+        assertTrue(beforeLeft > 0.001);
+        assertEquals(0.25, channelRms(after, 0) / beforeLeft, 0.01);
+        assertEquals(0.0, channelRms(after, 1), 0.0);
+    }
+
+    private static double channelRms(byte[] wav, int channel) {
+        double sum = 0.0;
+        int frames = Math.min(16_000, (wav.length - 44) / 4);
+        for (int i = 0; i < frames; i++) {
+            int p = 44 + 4 * i + 2 * channel;
+            short value = (short) ((wav[p] & 0xFF) | (wav[p + 1] << 8));
+            sum += (double) value * value;
+        }
+        return Math.sqrt(sum / frames) / 32768.0;
+    }
 
     @Test
     void supportsPatternEditingArrangementAutomationAndWtkWavRoundTrip(@TempDir Path tempDir) throws Exception {

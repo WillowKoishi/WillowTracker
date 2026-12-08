@@ -91,6 +91,19 @@ public final class EditorProjectModel {
             List<AutomationCurve> automations) {
     }
 
+    private static final class OutputLevels {
+        volatile float master = 1.0f;
+        volatile float left = 1.0f;
+        volatile float right = 1.0f;
+
+        static float checked(float value) {
+            if (!Float.isFinite(value) || value < 0.0f || value > 1.0f) {
+                throw new IllegalArgumentException("Output volume must be between 0 and 1");
+            }
+            return value;
+        }
+    }
+
     /**
      * Lightweight peak-metering, DSP performance telemetry & lock-free oscilloscope proxy
      * wrapping a {@link TrackerPlayer}. All audio-thread updates are strictly zero-allocation.
@@ -103,6 +116,10 @@ public final class EditorProjectModel {
         private final WillowTrackerPlayer rawPlayer;
         private final TrackerPlayer delegate;
         private final BooleanSupplier prefillCheck;
+        private final OutputLevels outputLevels;
+        private final float volumeSmoothing;
+        private float appliedLeft;
+        private float appliedRight;
         private final float[] scopeL = new float[SCOPE_SIZE];
         private final float[] scopeR = new float[SCOPE_SIZE];
         private final float[] cpuHist = new float[CPU_HIST_SIZE];
@@ -131,10 +148,14 @@ public final class EditorProjectModel {
             return null;
         }
 
-        MeteredPlayerProxy(WillowTrackerPlayer delegate, BooleanSupplier prefillCheck) {
+        MeteredPlayerProxy(WillowTrackerPlayer delegate, BooleanSupplier prefillCheck, OutputLevels outputLevels) {
             this.rawPlayer = delegate;
             this.delegate = delegate;
             this.prefillCheck = prefillCheck;
+            this.outputLevels = outputLevels;
+            this.volumeSmoothing = 1.0f - (float) Math.exp(-1.0 / (0.010 * delegate.getSampleRate()));
+            this.appliedLeft = outputLevels.master * outputLevels.left;
+            this.appliedRight = outputLevels.master * outputLevels.right;
         }
 
         float copyTrackWaveform(int trackIndex, float[] dst) {
@@ -156,6 +177,19 @@ public final class EditorProjectModel {
                     ? THREAD_ALLOC_BEAN.getCurrentThreadAllocatedBytes() : -1L;
             long t0 = System.nanoTime();
             delegate.render(left, right, offset, frames);
+            float targetLeft = outputLevels.master * outputLevels.left;
+            float targetRight = outputLevels.master * outputLevels.right;
+            if (targetLeft != 1.0f || targetRight != 1.0f
+                    || appliedLeft != 1.0f || appliedRight != 1.0f) {
+                for (int i = 0; i < frames; i++) {
+                    appliedLeft += (targetLeft - appliedLeft) * volumeSmoothing;
+                    appliedRight += (targetRight - appliedRight) * volumeSmoothing;
+                    left[offset + i] *= appliedLeft;
+                    right[offset + i] *= appliedRight;
+                }
+                if (Math.abs(appliedLeft - targetLeft) < 0.00001f) appliedLeft = targetLeft;
+                if (Math.abs(appliedRight - targetRight) < 0.00001f) appliedRight = targetRight;
+            }
             long elapsedNs = System.nanoTime() - t0;
             if (allocBefore >= 0L) {
                 long delta = THREAD_ALLOC_BEAN.getCurrentThreadAllocatedBytes() - allocBefore;
@@ -241,6 +275,7 @@ public final class EditorProjectModel {
     private static final float[] EMPTY_DRAIN = new float[0];
 
     private final EngineConfig config;
+    private final OutputLevels outputLevels = new OutputLevels();
     private final List<Listener> listeners = new ArrayList<>();
     private final Deque<ProjectSnapshot> undoStack = new ArrayDeque<>();
     private final Deque<ProjectSnapshot> redoStack = new ArrayDeque<>();
@@ -487,7 +522,7 @@ public final class EditorProjectModel {
         this.livePlayer = new MeteredPlayerProxy(raw, () -> {
             JavaSoundRealtimeAdapter ad = this.audioAdapter;
             return ad != null && ad.isInPrefill();
-        });
+        }, outputLevels);
         this.livePlayer.scopeMode = scopeMode;
         this.livePlayer.performanceEnabled = performanceEnabled;
         applyAllBusGainsToLivePlayer(0.0f);
@@ -1010,6 +1045,12 @@ public final class EditorProjectModel {
         for (int pos = 0; pos < totalFrames; pos += block) {
             offline.render(l, r, pos, Math.min(block, totalFrames - pos));
         }
+        float gainL = outputLevels.master * outputLevels.left;
+        float gainR = outputLevels.master * outputLevels.right;
+        for (int i = 0; i < totalFrames; i++) {
+            l[i] *= gainL;
+            r[i] *= gainR;
+        }
         WavWriter.writePcm16(wavPath, l, r, totalFrames, config.sampleRate());
     }
 
@@ -1037,6 +1078,12 @@ public final class EditorProjectModel {
     public int activeVoices() { return livePlayer != null ? livePlayer.getActiveVoiceCount() : 0; }
     public float masterPeakL() { return livePlayer != null ? livePlayer.peakL : 0.0f; }
     public float masterPeakR() { return livePlayer != null ? livePlayer.peakR : 0.0f; }
+    public void setMasterVolume(float gain) { outputLevels.master = OutputLevels.checked(gain); }
+    public void setLeftVolume(float gain) { outputLevels.left = OutputLevels.checked(gain); }
+    public void setRightVolume(float gain) { outputLevels.right = OutputLevels.checked(gain); }
+    public float masterVolume() { return outputLevels.master; }
+    public float leftVolume() { return outputLevels.left; }
+    public float rightVolume() { return outputLevels.right; }
     public float busFaderGain(int i) { return (i >= 0 && i < busFaderGains.length) ? busFaderGains[i] : 1.0f; }
     public boolean isBusMuted(int i) { return (i >= 0 && i < busMuted.length) && busMuted[i]; }
     public boolean isBusSoloed(int i) { return (i >= 0 && i < busSoloed.length) && busSoloed[i]; }

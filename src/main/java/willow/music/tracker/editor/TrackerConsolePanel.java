@@ -73,6 +73,9 @@ public final class TrackerConsolePanel extends JPanel {
     // Center: Live Performance Monitor + Oscilloscope + 5-Bus compact console
     private final PerfMonitorCanvas perfCanvas = new PerfMonitorCanvas();
     private final OscilloscopeCanvas scopeCanvas = new OscilloscopeCanvas();
+    private final JSlider leftVolumeSlider = new JSlider(JSlider.VERTICAL, 0, 100, 100);
+    private final JSlider rightVolumeSlider = new JSlider(JSlider.VERTICAL, 0, 100, 100);
+    private final JSlider masterVolumeSlider = new JSlider(JSlider.VERTICAL, 0, 100, 100);
     private final JPanel busStripPanel = new JPanel(new GridLayout(1, 5, 4, 0));
     private final List<BusScopeButton> busMuteBtns = new ArrayList<>();
     private final List<JSlider> busSliders = new ArrayList<>();
@@ -86,7 +89,6 @@ public final class TrackerConsolePanel extends JPanel {
     private final JButton undoBtn = RetroTrackerStyle.retroButton("撤销");
     private final JButton redoBtn = RetroTrackerStyle.retroButton("重做");
 
-    private boolean suppressSelectionEvents = false;
 
     public TrackerConsolePanel(
             EditorProjectModel model,
@@ -137,7 +139,7 @@ public final class TrackerConsolePanel extends JPanel {
         JPanel orderPane = new JPanel(new BorderLayout(0, 3));
         orderPane.setBackground(RetroTrackerStyle.BG_PANEL);
         orderPane.setPreferredSize(new Dimension(196, 180));
-        JLabel ordTitle = sectionLabel("乐段序列 (点击跳转)");
+        JLabel ordTitle = sectionLabel("乐段序列 (单击跳转)");
         orderPane.add(ordTitle, BorderLayout.NORTH);
 
         orderList.setBackground(RetroTrackerStyle.BG_CRT);
@@ -146,10 +148,14 @@ public final class TrackerConsolePanel extends JPanel {
         orderList.setSelectionForeground(RetroTrackerStyle.COL_ROW_BAR);
         orderList.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         orderList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        orderList.addListSelectionListener(e -> {
-            if (e.getValueIsAdjusting() || suppressSelectionEvents) return;
-            int idx = orderList.getSelectedIndex();
-            if (idx >= 0) {
+        orderList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (!javax.swing.SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 1) return;
+                int idx = orderList.locationToIndex(e.getPoint());
+                if (idx < 0 || orderList.getCellBounds(idx, idx) == null
+                        || !orderList.getCellBounds(idx, idx).contains(e.getPoint())) return;
+                orderList.setSelectedIndex(idx);
                 matrix.setCurrentOrder(idx, true);
                 matrix.requestFocusInWindow();
             }
@@ -242,7 +248,7 @@ public final class TrackerConsolePanel extends JPanel {
         c.gridx = 1;
         c.weightx = 0.56;
         c.insets = new Insets(0, 0, 2, 0);
-        crtDeck.add(sectionLabel("立体声示波器 (40ms · 48kHz)"), c);
+        crtDeck.add(sectionLabel("立体声示波器 / 输出音量"), c);
 
         c.gridy = 1;
         c.weighty = 1.0;
@@ -259,7 +265,11 @@ public final class TrackerConsolePanel extends JPanel {
         c.insets = new Insets(0, 0, 0, 0);
         scopeCanvas.setBorder(RetroTrackerStyle.sunkenBevel());
         scopeCanvas.setPreferredSize(new Dimension(250, 90));
-        crtDeck.add(scopeCanvas, c);
+        JPanel scopeAndVolume = new JPanel(new BorderLayout(3, 0));
+        scopeAndVolume.setBackground(RetroTrackerStyle.BG_PANEL);
+        scopeAndVolume.add(scopeCanvas, BorderLayout.CENTER);
+        scopeAndVolume.add(buildOutputVolumeControls(), BorderLayout.EAST);
+        crtDeck.add(scopeAndVolume, c);
 
         p.add(crtDeck, BorderLayout.CENTER);
 
@@ -288,6 +298,42 @@ public final class TrackerConsolePanel extends JPanel {
         busWrap.add(busStripPanel, BorderLayout.CENTER);
         p.add(busWrap, BorderLayout.SOUTH);
         return p;
+    }
+
+    private JPanel buildOutputVolumeControls() {
+        JPanel controls = new JPanel(new GridLayout(1, 3, 0, 0));
+        controls.setBackground(RetroTrackerStyle.BG_CRT);
+        controls.setBorder(RetroTrackerStyle.sunkenBevel());
+        controls.setPreferredSize(new Dimension(54, 90));
+        controls.add(outputVolumeColumn("L", "左声道", leftVolumeSlider,
+                model.leftVolume(), model::setLeftVolume, RetroTrackerStyle.COL_SCOPE_L));
+        controls.add(outputVolumeColumn("R", "右声道", rightVolumeSlider,
+                model.rightVolume(), model::setRightVolume, RetroTrackerStyle.COL_SCOPE_R));
+        controls.add(outputVolumeColumn("总", "总音量", masterVolumeSlider,
+                model.masterVolume(), model::setMasterVolume, RetroTrackerStyle.COL_VOL));
+        return controls;
+    }
+
+    private JPanel outputVolumeColumn(String label, String tooltip, JSlider slider,
+                                      float initial, Consumer<Float> setter, Color color) {
+        JPanel column = new JPanel(new BorderLayout(0, 0));
+        column.setBackground(RetroTrackerStyle.BG_CRT);
+        JLabel title = new JLabel(label, SwingConstants.CENTER);
+        title.setForeground(color);
+        title.setFont(RetroTrackerStyle.FONT_MONO_SM);
+        slider.setBackground(RetroTrackerStyle.BG_CRT);
+        slider.setForeground(color);
+        slider.getAccessibleContext().setAccessibleName(tooltip);
+        slider.setValue(Math.round(initial * 100.0f));
+        slider.setToolTipText(tooltip + " " + slider.getValue() + "%");
+        slider.addChangeListener(e -> {
+            int percent = slider.getValue();
+            setter.accept(percent / 100.0f);
+            slider.setToolTipText(tooltip + " " + percent + "%");
+        });
+        column.add(title, BorderLayout.NORTH);
+        column.add(slider, BorderLayout.CENTER);
+        return column;
     }
 
     private JPanel buildRightInstrumentsAndFiles(Consumer<LowerView> onSwitchView, FileCallbacks cb) {
@@ -420,7 +466,6 @@ public final class TrackerConsolePanel extends JPanel {
             button.refreshWaveform();
         }
         syncCounters();
-        suppressSelectionEvents = true;
         int ord = matrix.currentOrder();
         if (ord >= 0 && ord < orderListModel.size() && orderList.getSelectedIndex() != ord) {
             orderList.setSelectedIndex(ord);
@@ -430,7 +475,6 @@ public final class TrackerConsolePanel extends JPanel {
         if (ch >= 0 && ch < instListModel.size() && instList.getSelectedIndex() != ch) {
             instList.setSelectedIndex(ch);
         }
-        suppressSelectionEvents = false;
     }
 
     private void syncCounters() {
@@ -457,7 +501,6 @@ public final class TrackerConsolePanel extends JPanel {
     }
 
     private void refreshAllFromModel() {
-        suppressSelectionEvents = true;
         orderListModel.clear();
         int totalOrd = matrix.totalOrders();
         boolean isVq = model.title().contains("Veridis Quo") && totalOrd >= 38;
@@ -481,7 +524,6 @@ public final class TrackerConsolePanel extends JPanel {
         if (instListModel.size() > 0) {
             instList.setSelectedIndex(Math.min(matrix.cursorChannel(), instListModel.size() - 1));
         }
-        suppressSelectionEvents = false;
 
         rebuildBusControls();
         syncCounters();

@@ -200,22 +200,6 @@ public final class WillowTrackerEditorMain {
         });
         uiTimer.start();
 
-        frame.addWindowFocusListener(new WindowAdapter() {
-            @Override
-            public void windowLostFocus(WindowEvent e) {
-                uiTimer.stop();
-                model.setScopeViewVisible(false);
-                model.setBusScopeViewVisible(false);
-            }
-
-            @Override
-            public void windowGainedFocus(WindowEvent e) {
-                model.setScopeViewVisible(matrix.isShowing());
-                model.setBusScopeViewVisible(true);
-                uiTimer.start();
-            }
-        });
-
         frame.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
