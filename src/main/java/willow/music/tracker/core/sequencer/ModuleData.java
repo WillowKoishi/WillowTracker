@@ -29,6 +29,7 @@ public final class ModuleData {
     private final boolean loopEnabled;
     private final long loopStartTick;
     private final long loopEndTick;
+    private final boolean resetOnLoop;
 
     private ModuleData(Builder builder) {
         this.title = ParamValidation.requireNonBlank("title", builder.title);
@@ -76,7 +77,7 @@ public final class ModuleData {
 
         // Validate automation targets
         for (AutomationCurve curve : automations) {
-            if (curve.targetType() == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ
+            if (curve.targetType() != AutomationCurve.TargetType.BUS_GAIN
                     && curve.targetIndex() >= tracks.size()) {
                 throw new IllegalArgumentException("Automation references invalid trackIndex: " + curve.targetIndex());
             }
@@ -106,6 +107,7 @@ public final class ModuleData {
         this.loopEnabled = builder.loopEnabled;
         this.loopStartTick = builder.loopStartTick;
         this.loopEndTick = builder.loopEndTick > 0 ? builder.loopEndTick : this.lengthTicks;
+        this.resetOnLoop = builder.resetOnLoop;
 
         if (this.loopEnabled) {
             if (this.loopStartTick < 0 || this.loopEndTick <= this.loopStartTick) {
@@ -170,6 +172,7 @@ public final class ModuleData {
     public long loopEndTick() {
         return loopEndTick;
     }
+    public boolean resetOnLoop() { return resetOnLoop; }
 
     public static final class Builder {
         private final String title;
@@ -185,6 +188,7 @@ public final class ModuleData {
         private boolean loopEnabled = false;
         private long loopStartTick = 0L;
         private long loopEndTick = 0L;
+        private boolean resetOnLoop;
 
         private Builder(String title) {
             this.title = title;
@@ -246,6 +250,7 @@ public final class ModuleData {
             this.loopEndTick = endTick;
             return this;
         }
+        public Builder resetOnLoop(boolean reset) { resetOnLoop=reset;return this; }
 
         public ModuleData build() {
             return new ModuleData(this);

@@ -80,6 +80,12 @@ public final class SmfMidiImporter {
     }
 
     public static ImportResult importBytes(byte[] data, String title, int sampleRate, long seed) {
+        return importBytes(data, title, sampleRate, seed, 0);
+    }
+
+    /** Preserve source MIDI by default; any Arp transposition is an explicit caller choice. */
+    public static ImportResult importBytes(byte[] data, String title, int sampleRate, long seed, int arpTransposeSemitones) {
+        if (arpTransposeSemitones < -24 || arpTransposeSemitones > 24) throw new IllegalArgumentException("Arp transpose outside +/-24 semitones");
         if (data == null || data.length < 14) {
             throw new IllegalArgumentException("Invalid SMF MIDI file: too short");
         }
@@ -145,11 +151,11 @@ public final class SmfMidiImporter {
             if (role == Role.FM_PIPES) hasPipes = true;
 
             List<RawNote> notesToAdd = pt.notes;
-            // If Resonant Arp was authored in sub-bass register (< MIDI 38 median, e.g. OnlineSequencer Pluck), shift +12
-            if (role == Role.RESONANT_ARP && medianPitch(pt.notes) < 38) {
+            // Never infer octave changes from pitch range: MIDI numbers are the source of truth.
+            if (role == Role.RESONANT_ARP && arpTransposeSemitones != 0) {
                 List<RawNote> shifted = new ArrayList<>(pt.notes.size());
                 for (RawNote n : pt.notes) {
-                    shifted.add(new RawNote(n.startTick, n.endTick, Math.min(127, n.midiNote + 12), n.velocity));
+                    shifted.add(new RawNote(n.startTick, n.endTick, Math.max(0, Math.min(127, n.midiNote + arpTransposeSemitones)), n.velocity));
                 }
                 notesToAdd = shifted;
             }

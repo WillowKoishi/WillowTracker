@@ -9,6 +9,7 @@ import willow.music.tracker.core.sequencer.TrackDef;
 import willow.music.tracker.presets.ProceduralPercussion;
 import willow.music.tracker.presets.VeridisQuoBusConfig;
 import willow.music.tracker.presets.VeridisQuoPresets;
+import willow.music.tracker.presets.ContinuousSweepPreset;
 
 /**
  * Full 152-bar (107 BPM, D minor, ~5:42) faithful procedural arrangement of Veridis Quo (v3),
@@ -59,7 +60,9 @@ public final class VeridisQuoArrangementBuilder {
                 .bpm(BPM)
                 .lengthTicks(totalTicks);
         if (loopEnabled) {
-            mb.loop(0L, totalTicks);
+            // Include the natural ending before a clean whole-song restart. Pattern loops keep their default tails.
+            long fullPlaybackTicks=Math.round(345.1866666667*BPM/60*PPQ);
+            mb.loop(0L, fullPlaybackTicks).resetOnLoop(true);
         }
 
         for (BusDef bus : VeridisQuoBusConfig.fiveIsolatedBuses(BPM)) {
@@ -76,7 +79,8 @@ public final class VeridisQuoArrangementBuilder {
                 .addInstrument(ProceduralPercussion.snare(sampleRate, seed))
                 .addInstrument(VeridisQuoPresets.closedHat())
                 .addInstrument(VeridisQuoPresets.openHat())
-                .addInstrument(ProceduralPercussion.auxTransition(sampleRate, seed));
+                .addInstrument(ProceduralPercussion.auxTransition(sampleRate, seed))
+                .addInstrument(ContinuousSweepPreset.instrument());
 
         // 10 Tracks mapped across 5 isolated buses — natural analog headroom (~-15.2 dBFS RMS, cohesive stereo)
         mb.addTrack(VeridisQuoPresets.track(0))
@@ -88,7 +92,10 @@ public final class VeridisQuoArrangementBuilder {
                 .addTrack(new TrackDef(6, "温暖军鼓 Snare", VeridisQuoBusConfig.BUS_RHYTHM, "vq_snare", 1.08f, 0.07f, 4))
                 .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 1.10f, -0.13f, 4))
                 .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.96f, 0.16f, 4))
-                .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2));
+                .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2))
+                .addTrack(new TrackDef(10,"扫频中心 Mid",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.25f,0,1))
+                .addTrack(new TrackDef(11,"扫频空间 Left",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.20f,-1,1))
+                .addTrack(new TrackDef(12,"扫频空间 Right",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.32f,1,1));
 
         // Patterns
         mb.addPattern(buildFluteLeadA())
@@ -148,8 +155,8 @@ public final class VeridisQuoArrangementBuilder {
         mb.addArrangement(phrase(6, "snare_2_4", 88 * BAR_TICKS, 24));
         mb.addArrangement(phrase(6, "snare_2_4", 120 * BAR_TICKS, 32));  // 120..152
 
-        // Track 7: Closed Hi-Hat (soft pocket 24..88, tight choke groove 88..112 & 120..152; SILENT 112..120!)
-        mb.addArrangement(phrase(7, "hat_closed_soft", 24 * BAR_TICKS, 56));    // 24..80
+        // Closed hat emerges under the existing rhythm fade at order 04 (~36.29s), not order 06.
+        mb.addArrangement(phrase(7, "hat_closed_soft", 16 * BAR_TICKS, 64));    // 16..80
         mb.addArrangement(phrase(7, "hat_closed_groove", 88 * BAR_TICKS, 64));  // 88..152
 
         // Track 8: Open Hi-Hat (off-beat lift 88..112 & 120..152; SILENT 112..120!)
@@ -159,6 +166,23 @@ public final class VeridisQuoArrangementBuilder {
         mb.addArrangement(phrase(9, "aux_riser", 23 * BAR_TICKS, 1));    // into Bar 24
         mb.addArrangement(phrase(9, "aux_riser", 87 * BAR_TICKS, 1));    // into Bar 88
         mb.addArrangement(phrase(9, "aux_riser", 119 * BAR_TICKS, 1));   // into Bar 120 drop
+
+        long sweepStart=Math.round(ContinuousSweepPreset.START_SECONDS*BPM/60*PPQ);
+        long sweepLength=totalTicks-sweepStart;
+        mb.addPattern(Pattern.builder("continuous_sweep",sweepLength).addNote(0,sweepLength-120,60,.85f).build());
+        mb.addArrangement(ArrangementEntry.of(10,"continuous_sweep",sweepStart));
+        mb.addArrangement(ArrangementEntry.of(11,"continuous_sweep",sweepStart));
+        mb.addArrangement(ArrangementEntry.of(12,"continuous_sweep",sweepStart));
+        ContinuousSweepPreset.addAutomation(mb,10,PPQ,BPM,0);
+        ContinuousSweepPreset.addAutomation(mb,11,PPQ,BPM,1);
+        ContinuousSweepPreset.addAutomation(mb,12,PPQ,BPM,2);
+        long padStart=LEAD_IN_TICKS+56*BAR_TICKS;
+        var padFade=AutomationCurve.trackGain(4);
+        for(int i=0;i<=12;i++) {
+            double u=i/12.0;
+            padFade.linear(padStart+Math.round(i/12.0*4.5*BPM/60*PPQ),(float)(.84*u*u*(3-2*u)));
+        }
+        mb.addAutomation(padFade.build());
 
         // ---- Cross-Pattern Automation Curves ----
 

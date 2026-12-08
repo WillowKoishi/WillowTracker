@@ -2,6 +2,7 @@ package willow.music.tracker.codec;
 
 import willow.music.tracker.core.automation.AutomationCurve;
 import willow.music.tracker.core.dsp.TptSvfFilter;
+import willow.music.tracker.core.dsp.EffectSpec;
 import willow.music.tracker.core.instrument.AdsrParams;
 import willow.music.tracker.core.instrument.FilterDef;
 import willow.music.tracker.core.instrument.FmOperatorDef;
@@ -47,7 +48,7 @@ import java.util.zip.Inflater;
 public final class BinaryModuleCodec {
 
     public static final byte[] MAGIC = {'W', 'T', 'K', '1'};
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
     public static final int FLAG_DEFLATE = 0x0001;
 
     // Hard security limits against malformed inputs & decompression bombs
@@ -100,6 +101,7 @@ public final class BinaryModuleCodec {
 
         writeChunk(body, "HEAD", encodeHead(module));
         writeChunk(body, "BUSS", encodeBusesAndTracks(module, instIndex));
+        writeChunk(body, "BFX1", encodeBusEffects(module.buses()));
         if (!sampleIds.isEmpty()) {
             writeChunk(body, "SAMP", encodeSamples(sampleMap, sampleIds));
         }
@@ -150,7 +152,7 @@ public final class BinaryModuleCodec {
         }
         DataInputStream headerIn = new DataInputStream(new ByteArrayInputStream(bytes, 4, bytes.length - 4));
         int version = headerIn.readUnsignedShort();
-        if (version != FORMAT_VERSION) {
+        if (version < 1 || version > FORMAT_VERSION) {
             throw new IllegalArgumentException("Unsupported WTK format version: " + version);
         }
         int flags = headerIn.readUnsignedShort();
@@ -209,6 +211,7 @@ public final class BinaryModuleCodec {
                 : Map.of();
         List<InstrumentDef> instruments = decodeInstruments(instBytes, samples);
         BussTrackData bt = decodeBusesAndTracks(bussBytes, instruments, busEffectTemplate);
+        if (chunks.containsKey("BFX1")) bt = new BussTrackData(decodeBusEffects(chunks.get("BFX1"),bt.buses),bt.tracks);
         List<Pattern> patterns = decodePatterns(pattBytes);
         List<ArrangementEntry> arrangement = decodeArrangement(arrgBytes, patterns, bt.tracks.size());
         List<AutomationCurve> automations = chunks.containsKey("AUTO")
@@ -220,7 +223,7 @@ public final class BinaryModuleCodec {
                 .tempoMap(head.tempoMap)
                 .lengthTicks(head.lengthTicks);
         if (head.loopEnabled) {
-            mb.loop(head.loopStartTick, head.loopEndTick);
+            mb.loop(head.loopStartTick, head.loopEndTick).resetOnLoop(head.resetOnLoop);
         }
         for (BusDef bus : bt.buses) mb.addBus(bus);
         for (InstrumentDef inst : instruments) mb.addInstrument(inst);
@@ -233,7 +236,7 @@ public final class BinaryModuleCodec {
 
     private static boolean isKnownChunk(String id) {
         return switch (id) {
-            case "HEAD", "BUSS", "SAMP", "INST", "PATT", "ARRG", "AUTO" -> true;
+            case "HEAD", "BUSS", "BFX1", "SAMP", "INST", "PATT", "ARRG", "AUTO" -> true;
             default -> false;
         };
     }
@@ -260,7 +263,7 @@ public final class BinaryModuleCodec {
 
     private record HeadData(
             String title, int ppq, long lengthTicks,
-            boolean loopEnabled, long loopStartTick, long loopEndTick, TempoMap tempoMap) {
+            boolean loopEnabled, long loopStartTick, long loopEndTick, TempoMap tempoMap, boolean resetOnLoop) {
     }
 
     private static byte[] encodeHead(ModuleData m) throws IOException {
@@ -281,6 +284,7 @@ public final class BinaryModuleCodec {
             prevTick = tc.tick();
             out.writeDouble(tc.bpm());
         }
+        out.writeBoolean(m.resetOnLoop());
         return baos.toByteArray();
     }
 
@@ -301,10 +305,50 @@ public final class BinaryModuleCodec {
             double bpm = in.readDouble();
             changes.add(new TempoMap.TempoChange(tick, bpm));
         }
-        return new HeadData(title, ppq, lengthTicks, loopEnabled, loopStart, loopEnd, TempoMap.of(changes));
+        boolean resetOnLoop=in.available()>0 && in.readBoolean();
+        return new HeadData(title, ppq, lengthTicks, loopEnabled, loopStart, loopEnd, TempoMap.of(changes),resetOnLoop);
     }
 
     // ---- BUSS (Buses + Tracks) ----
+
+    private static byte[] encodeBusEffects(List<BusDef> buses) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        writeVarLong(out,buses.size());
+        for (BusDef bus : buses) {
+            bus.requireSerializableEffects();
+            if (bus.effectSpecs().size() > 32) throw new IllegalArgumentException("Too many bus effects");
+            writeVarLong(out,bus.effectSpecs().size());
+            for (EffectSpec effect : bus.effectSpecs()) {
+                writeString(out,effect.kind().name());
+                writeVarLong(out,effect.parameterCount());
+                for (int i=0;i<effect.parameterCount();i++) out.writeDouble(effect.parameter(i));
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private static List<BusDef> decodeBusEffects(byte[] bytes, List<BusDef> buses) throws IOException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
+        int count = (int) readVarLongBounded(in,1,MAX_BUSES,"effect bus count");
+        if (count != buses.size()) throw new IllegalArgumentException("BFX1 bus count mismatch");
+        List<BusDef> result = new ArrayList<>(count);
+        for (BusDef bus : buses) {
+            int effects = (int) readVarLongBounded(in,0,32,"effect count");
+            List<EffectSpec> specs = new ArrayList<>(effects);
+            for (int e=0;e<effects;e++) {
+                EffectSpec.Kind kind = EffectSpec.Kind.valueOf(readString(in));
+                int n = (int) readVarLongBounded(in,1,8,"effect parameter count");
+                if (n != kind.parameterCount()) throw new IllegalArgumentException("Effect parameter count mismatch");
+                double[] values = new double[n];
+                for (int i=0;i<n;i++) values[i] = in.readDouble();
+                specs.add(new EffectSpec(kind,values));
+            }
+            result.add(BusDef.withEffects(bus.index(),bus.name(),bus.initialGain(),specs));
+        }
+        if (in.available() != 0) throw new IllegalArgumentException("Trailing BFX1 bytes");
+        return result;
+    }
 
     private record BussTrackData(List<BusDef> buses, List<TrackDef> tracks) {
     }
@@ -351,7 +395,7 @@ public final class BinaryModuleCodec {
             String name = readString(in);
             float initialGain = in.readFloat();
             BusDef tmpl = templateMap.get(name);
-            buses.add(new BusDef(i, name, initialGain, tmpl != null ? tmpl.effectFactories() : List.of()));
+            buses.add(tmpl != null ? tmpl.withIndexAndGain(i,initialGain) : BusDef.of(i,name,initialGain));
         }
 
         int trackCount = (int) readVarLongBounded(in, 1, MAX_TRACKS, "trackCount");
@@ -808,9 +852,11 @@ public final class BinaryModuleCodec {
             int tIdx = (int) readVarLongBounded(in, 0, 255, "automationTargetIndex");
             int ptCount = (int) readVarLongBounded(in, 1, MAX_POINTS_PER_AUTOMATION, "automationPoints");
 
-            AutomationCurve.Builder cb = (tt == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ)
-                    ? AutomationCurve.trackFilterCutoff(tIdx)
-                    : AutomationCurve.busGain(tIdx);
+            AutomationCurve.Builder cb = switch(tt) {
+                case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(tIdx);
+                case TRACK_GAIN -> AutomationCurve.trackGain(tIdx);
+                case BUS_GAIN -> AutomationCurve.busGain(tIdx);
+            };
             long tick = 0L;
             for (int p = 0; p < ptCount; p++) {
                 tick += readVarLongBounded(in, 0, Long.MAX_VALUE / 4, "autoDeltaTick");

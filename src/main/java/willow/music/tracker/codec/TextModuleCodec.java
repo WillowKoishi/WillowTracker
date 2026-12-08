@@ -2,6 +2,7 @@ package willow.music.tracker.codec;
 
 import willow.music.tracker.core.automation.AutomationCurve;
 import willow.music.tracker.core.dsp.TptSvfFilter;
+import willow.music.tracker.core.dsp.EffectSpec;
 import willow.music.tracker.core.instrument.AdsrParams;
 import willow.music.tracker.core.instrument.FilterDef;
 import willow.music.tracker.core.instrument.FmOperatorDef;
@@ -41,13 +42,16 @@ public final class TextModuleCodec {
         sb.append("LENGTH ").append(m.lengthTicks()).append('\n');
         if (m.loopEnabled()) {
             sb.append("LOOP ").append(m.loopStartTick()).append(' ').append(m.loopEndTick()).append('\n');
+            if(m.resetOnLoop())sb.append("LOOP_RESET true\n");
         }
         for (TempoMap.TempoChange tc : m.tempoMap().changes()) {
             sb.append(String.format(Locale.ROOT, "TEMPO %d %.6f%n", tc.tick(), tc.bpm()));
         }
         for (BusDef bus : m.buses()) {
+            bus.requireSerializableEffects();
             sb.append(String.format(Locale.ROOT, "BUS %d %s %.6f%n",
                     bus.index(), escape(bus.name()), bus.initialGain()));
+            for (EffectSpec effect : bus.effectSpecs()) sb.append("BUS_FX ").append(bus.index()).append(' ').append(effect).append('\n');
         }
         for (InstrumentDef inst : m.instruments().values()) {
             encodeInstrument(sb, inst);
@@ -89,11 +93,13 @@ public final class TextModuleCodec {
         int ppq = 960;
         long lengthTicks = 0L;
         boolean loop = false;
+        boolean resetOnLoop=false;
         long loopStart = 0L;
         long loopEnd = 0L;
 
         List<TempoMap.TempoChange> tempos = new ArrayList<>();
         List<BusDef> buses = new ArrayList<>();
+        java.util.Map<Integer,List<EffectSpec>> busEffects = new java.util.LinkedHashMap<>();
         List<InstrumentDef> instruments = new ArrayList<>();
         List<TrackDef> tracks = new ArrayList<>();
         List<Pattern> patterns = new ArrayList<>();
@@ -122,8 +128,15 @@ public final class TextModuleCodec {
                     loopStart = Long.parseLong(tok[1]);
                     loopEnd = Long.parseLong(tok[2]);
                 }
+                case "LOOP_RESET" -> resetOnLoop=Boolean.parseBoolean(tok[1]);
                 case "TEMPO" -> tempos.add(new TempoMap.TempoChange(Long.parseLong(tok[1]), Double.parseDouble(tok[2])));
                 case "BUS" -> buses.add(BusDef.of(Integer.parseInt(tok[1]), unescape(tok[2]), Float.parseFloat(tok[3])));
+                case "BUS_FX" -> {
+                    int index = Integer.parseInt(tok[1]);
+                    List<EffectSpec> effects = busEffects.computeIfAbsent(index,k -> new ArrayList<>());
+                    if (effects.size() >= 32) throw new IllegalArgumentException("Too many bus effects");
+                    effects.add(EffectSpec.parse(String.join(" ",java.util.Arrays.copyOfRange(tok,2,tok.length))));
+                }
                 case "TRACK" -> tracks.add(new TrackDef(
                         Integer.parseInt(tok[1]), unescape(tok[2]), unescape(tok[3]), unescape(tok[4]),
                         Float.parseFloat(tok[5]), Float.parseFloat(tok[6]), Integer.parseInt(tok[7])));
@@ -232,9 +245,11 @@ public final class TextModuleCodec {
                 case "AUTO" -> {
                     AutomationCurve.TargetType tt = AutomationCurve.TargetType.valueOf(tok[1]);
                     int idx = Integer.parseInt(tok[2]);
-                    curAuto = (tt == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ)
-                            ? AutomationCurve.trackFilterCutoff(idx)
-                            : AutomationCurve.busGain(idx);
+                    curAuto = switch(tt) {
+                        case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(idx);
+                        case TRACK_GAIN -> AutomationCurve.trackGain(idx);
+                        case BUS_GAIN -> AutomationCurve.busGain(idx);
+                    };
                 }
                 case "PT" -> curAuto.point(Long.parseLong(tok[1]), Float.parseFloat(tok[2]),
                         AutomationCurve.Interpolation.valueOf(tok[3]));
@@ -251,7 +266,9 @@ public final class TextModuleCodec {
                 .tempoMap(tempos.isEmpty() ? TempoMap.constant(120.0) : TempoMap.of(tempos))
                 .lengthTicks(lengthTicks);
         if (loop) mb.loop(loopStart, loopEnd);
-        for (BusDef b : buses) mb.addBus(b);
+        mb.resetOnLoop(resetOnLoop);
+        for (int index : busEffects.keySet()) if (index < 0 || index >= buses.size()) throw new IllegalArgumentException("Invalid effect bus index");
+        for (BusDef b : buses) mb.addBus(BusDef.withEffects(b.index(),b.name(),b.initialGain(),busEffects.getOrDefault(b.index(),List.of())));
         for (InstrumentDef i : instruments) mb.addInstrument(i);
         for (TrackDef t : tracks) mb.addTrack(t);
         for (Pattern p : patterns) mb.addPattern(p);

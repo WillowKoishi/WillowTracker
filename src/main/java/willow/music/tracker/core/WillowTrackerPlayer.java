@@ -13,10 +13,12 @@ import willow.music.tracker.core.sequencer.ModuleData;
 import willow.music.tracker.core.sequencer.TrackDef;
 import willow.music.tracker.core.voice.Voice;
 import willow.music.tracker.core.voice.VoicePool;
+import willow.music.tracker.core.diagnostics.TimingStats;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
  * Core WillowTracker real-time / offline player.
@@ -42,8 +44,16 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     private final InstrumentDef[] trackInstruments;
     private final int[] trackPolyphonyLimits;
     private final float[] trackCutoffOverrideHz;
+    private final float[] trackGainAutomation;
     private final boolean[] trackHasCutoffAutomation;
     private final float automationSmoothAlpha;
+    private final int[] trackLastCommands;
+    private final int[] trackActiveCounts;
+    private final int[] trackReleaseCounts;
+    private final AtomicLongArray trackStatusWords;
+    private final TimingStats blockTimings = new TimingStats();
+    private volatile boolean renderTimingsEnabled;
+    private int lastInternalFrames;
 
     // Pre-allocated zero-allocation per-track oscilloscope ring buffers (enabled on demand by GUI)
     private final float[][] trackMonoScratch;
@@ -85,7 +95,13 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         this.trackInstruments = new InstrumentDef[tracks.size()];
         this.trackPolyphonyLimits = new int[tracks.size()];
         this.trackCutoffOverrideHz = new float[tracks.size()];
+        this.trackGainAutomation = new float[tracks.size()];
+        Arrays.fill(trackGainAutomation,1f);
         this.trackHasCutoffAutomation = new boolean[tracks.size()];
+        this.trackLastCommands = new int[tracks.size()];
+        this.trackActiveCounts = new int[tracks.size()];
+        this.trackReleaseCounts = new int[tracks.size()];
+        this.trackStatusWords = new AtomicLongArray(tracks.size());
         this.trackMonoScratch = new float[tracks.size()][config.internalBlockSize()];
         this.trackScopeRing = new float[tracks.size()][TRACK_SCOPE_SIZE];
         this.trackPeakLevels = new float[tracks.size()];
@@ -224,6 +240,50 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         this.trackScopesEnabled = enabled;
     }
 
+    /** Allocates only on the calling UI thread; audio publishes preallocated primitive words. */
+    public TrackRuntimeStatus trackRuntimeStatus(int trackIndex) {
+        if (trackIndex < 0 || trackIndex >= trackStatusWords.length()) {
+            return TrackRuntimeStatus.decode(0L);
+        }
+        return TrackRuntimeStatus.decode(trackStatusWords.getAcquire(trackIndex));
+    }
+
+    public void setRenderTimingsEnabled(boolean enabled) { renderTimingsEnabled = enabled; }
+    public TimingStats blockTimings() { return blockTimings; }
+    /** Offline render-owner API. Copy after each render of at most internalBlockSize frames. */
+    public void setStemCaptureEnabled(boolean enabled) { mixer.setStemCapture(enabled); }
+    public void copyLastBusStem(int bus, float[] left, float[] right, int offset, int frames) {
+        if (bus < 0 || bus >= mixer.busCount() || frames < 0 || frames > lastInternalFrames
+                || offset < 0 || offset + frames > left.length || offset + frames > right.length) {
+            throw new IllegalArgumentException("Invalid stem copy range");
+        }
+        mixer.copyBusStem(bus,left,right,offset,frames);
+    }
+
+    private void publishTrackStatus() {
+        Arrays.fill(trackActiveCounts, 0);
+        Arrays.fill(trackReleaseCounts, 0);
+        for (int i = 0; i < voicePool.capacity(); i++) {
+            Voice v = voicePool.voiceAt(i);
+            if (v.isActive()) {
+                trackActiveCounts[v.trackIndex()]++;
+                if (v.isReleasingOrChoking()) trackReleaseCounts[v.trackIndex()]++;
+            }
+        }
+        for (int t = 0; t < trackLastCommands.length; t++) {
+            int cutoff = trackHasCutoffAutomation[t] ? Math.round(trackCutoffOverrideHz[t]) : 0;
+            if (cutoff == 0 && trackInstruments[t].subtractivePatch() != null) {
+                cutoff = Math.round(trackInstruments[t].subtractivePatch().filter().cutoffHz());
+            }
+            long word = (trackLastCommands[t] & 0xffffL)
+                    | ((long) trackActiveCounts[t] << 16)
+                    | ((long) trackReleaseCounts[t] << 27)
+                    | ((long) Math.min(65535, Math.max(0, cutoff)) << 38)
+                    | (playing ? 1L << 54 : 0L);
+            trackStatusWords.setRelease(t, word);
+        }
+    }
+
     /**
      * Copies the latest per-track waveform ring buffer into {@code dst} (lock-free, zero allocation).
      *
@@ -253,6 +313,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         }
         if (frames == 0) {
             commandQueue.drain(commandDispatcher);
+            publishTrackStatus();
             return;
         }
 
@@ -263,14 +324,33 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         int remaining = frames;
         int outPos = offset;
         while (remaining > 0) {
+            if(timeline.loopEnabled() && currentSampleFrame>=nextLoopBoundaryFrame) advanceLoopIteration();
             int chunk = Math.min(remaining, maxBlock);
+            if(timeline.loopEnabled()) chunk=(int)Math.min(chunk,nextLoopBoundaryFrame-currentSampleFrame);
+            long chunkStart=currentSampleFrame;
+            long boundary=nextLoopBoundaryFrame,origin=currentLoopOriginFrame;
+            boolean timed = renderTimingsEnabled;
+            long startedNs = timed ? System.nanoTime() : 0;
             renderInternalBlock(left, right, outPos, chunk);
+            if(module.resetOnLoop() && timeline.loopEnabled()) {
+                int fade=Math.max(2,(int)Math.round(config.sampleRate()*.006));
+                for(int i=0;i<chunk;i++) {
+                    long frame=chunkStart+i;
+                    float gain=1;
+                    if(boundary-frame<fade) gain=Math.max(0,(boundary-frame-1)/(float)(fade-1));
+                    if(loopIteration>0 && frame-origin<fade) gain*=Math.max(0,(frame-origin)/(float)(fade-1));
+                    left[outPos+i]*=gain;right[outPos+i]*=gain;
+                }
+            }
+            if (timed) blockTimings.record(System.nanoTime() - startedNs, chunk * 1_000_000_000L / config.sampleRate());
             outPos += chunk;
             remaining -= chunk;
         }
+        publishTrackStatus();
     }
 
     private void renderInternalBlock(float[] outLeft, float[] outRight, int outOffset, int frames) {
+        lastInternalFrames = frames;
         if (!playing) {
             Arrays.fill(outLeft, outOffset, outOffset + frames, 0.0f);
             Arrays.fill(outRight, outOffset, outOffset + frames, 0.0f);
@@ -382,8 +462,8 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                         captureScopes ? trackMonoScratch[trackIdx] : null,
                         subOffset,
                         subFrames,
-                        mixer.trackLeftGain(trackIdx),
-                        mixer.trackRightGain(trackIdx),
+                        mixer.trackLeftGain(trackIdx) * trackGainAutomation[trackIdx],
+                        mixer.trackRightGain(trackIdx) * trackGainAutomation[trackIdx],
                         trackHasCutoffAutomation[trackIdx] ? trackCutoffOverrideHz[trackIdx] : 0.0f,
                         sr);
             }
@@ -419,12 +499,17 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     }
 
     private void advanceLoopIteration() {
-        // Loop wrap deliberately preserves LFO, voice tails, and per-bus DSP states (ADR-003).
+        // Musical pattern loops preserve tails; whole-song restart can explicitly clear voices and DSP.
         loopIteration++;
         currentLoopOriginFrame = nextLoopBoundaryFrame;
         nextLoopBoundaryFrame = Math.round(
                 timeline.exactLoopEndFrame() + loopIteration * timeline.exactLoopLengthFrames());
         eventCursor = timeline.loopStartEventIndex();
+        if(module.resetOnLoop()) {
+            voicePool.reset();mixer.resetEffects();Arrays.fill(trackLastCommands,0);
+            eventDispatchOrdinal=eventCursor;
+            updateAutomationAtCurrentFrame(true);
+        }
     }
 
     private long computeSongFrameForTick(long absoluteFrame) {
@@ -441,6 +526,8 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         int midiNote = timeline.midiNote(index);
         if (type == CompiledTimeline.TYPE_NOTE_ON) {
             float vel = timeline.velocity(index);
+            trackLastCommands[trackIdx] = TrackRuntimeStatus.NOTE_ON | (midiNote << 2)
+                    | (Math.round(vel * 100.0f) << 9);
             int busIdx = mixer.trackBusIndex(trackIdx);
             voicePool.noteOn(
                     trackIdx,
@@ -452,6 +539,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                     vel,
                     ordinal);
         } else {
+            trackLastCommands[trackIdx] = TrackRuntimeStatus.NOTE_OFF | (midiNote << 2);
             voicePool.noteOff(trackIdx, noteId, midiNote);
         }
     }
@@ -472,6 +560,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                 playing = false;
                 finished = false;
                 voicePool.reset();
+                Arrays.fill(trackLastCommands, 0);
                 mixer.resetEffects();
                 resetSequencerPosition(0L);
             }
@@ -506,6 +595,9 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                 } else {
                     trackCutoffOverrideHz[idx] += automationSmoothAlpha * (target - trackCutoffOverrideHz[idx]);
                 }
+            } else if (automation.targetType(lane) == AutomationCurve.TargetType.TRACK_GAIN) {
+                trackGainAutomation[idx] = snapImmediate ? target
+                        : trackGainAutomation[idx] + automationSmoothAlpha * (target - trackGainAutomation[idx]);
             } else if (automation.targetType(lane) == AutomationCurve.TargetType.BUS_GAIN) {
                 mixer.busAt(idx).setAutomationGain(target, snapImmediate ? 0.0f : 6.0f);
             }
@@ -520,6 +612,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
      */
     private void performSeekToTick(long targetTick) {
         voicePool.reset();
+        Arrays.fill(trackLastCommands, 0);
         mixer.resetEffects();
         long targetFrame = timeline.tempoMap().tickToFrame(targetTick);
         resetSequencerPosition(targetFrame);
@@ -592,6 +685,8 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                     seekActiveMidi[j],
                     seekActiveVel[j],
                     seekActiveOrdinal[j]);
+            trackLastCommands[trackIdx] = TrackRuntimeStatus.NOTE_ON | (seekActiveMidi[j] << 2)
+                    | (Math.round(seekActiveVel[j] * 100.0f) << 9);
             long elapsed = targetFrame - seekActiveFrame[j];
             if (elapsed > 0L) {
                 v.advanceSilent(elapsed, config.sampleRate());

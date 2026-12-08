@@ -18,6 +18,8 @@ public final class BusChannel {
     private final String name;
     private final float[] leftBuffer;
     private final float[] rightBuffer;
+    private final float[] stemLeft, stemRight;
+    private boolean captureStem;
     private final AudioEffect[] effects;
     private final int sampleRate;
 
@@ -39,6 +41,8 @@ public final class BusChannel {
         this.sampleRate = sampleRate;
         this.leftBuffer = new float[maxBlockSize];
         this.rightBuffer = new float[maxBlockSize];
+        this.stemLeft = new float[maxBlockSize];
+        this.stemRight = new float[maxBlockSize];
 
         List<Supplier<AudioEffect>> factories = def.effectFactories();
         this.effects = new AudioEffect[factories.size()];
@@ -69,6 +73,11 @@ public final class BusChannel {
 
     public float[] rightBuffer() {
         return rightBuffer;
+    }
+    public void setStemCapture(boolean enabled) { captureStem = enabled; }
+    public void copyStem(float[] left, float[] right, int offset, int frames, float headroom) {
+        if (!captureStem) throw new IllegalStateException("Stem capture disabled");
+        for (int i=0;i<frames;i++) { left[offset+i]=stemLeft[i]*headroom; right[offset+i]=stemRight[i]*headroom; }
     }
 
     public float currentGain() {
@@ -132,6 +141,7 @@ public final class BusChannel {
      * then applies post-FX smoothed gain and accumulates into the master stereo buffers.
      */
     public void processEffectsAndMixInto(float[] masterLeft, float[] masterRight, int frames) {
+        if (captureStem) { Arrays.fill(stemLeft,0,frames,0); Arrays.fill(stemRight,0,frames,0); }
         for (int e = 0; e < effects.length; e++) {
             effects[e].process(leftBuffer, rightBuffer, 0, frames);
         }
@@ -158,8 +168,11 @@ public final class BusChannel {
         if (rampSamplesRemaining == 0 && autoRampSamplesRemaining == 0) {
             final float g = currentGain * autoGain;
             for (int i = 0; i < frames; i++) {
-                masterLeft[i] += ParamValidation.sanitizeSample(leftBuffer[i]) * g;
-                masterRight[i] += ParamValidation.sanitizeSample(rightBuffer[i]) * g;
+                float l = ParamValidation.sanitizeSample(leftBuffer[i]) * g;
+                float r = ParamValidation.sanitizeSample(rightBuffer[i]) * g;
+                masterLeft[i] += l;
+                masterRight[i] += r;
+                if (captureStem) { stemLeft[i]=l; stemRight[i]=r; }
             }
             observedGain = g;
             return;
@@ -184,8 +197,11 @@ public final class BusChannel {
             }
             float g = currentGain * autoGain;
             if (g != 0.0f) {
-                masterLeft[i] += ParamValidation.sanitizeSample(leftBuffer[i]) * g;
-                masterRight[i] += ParamValidation.sanitizeSample(rightBuffer[i]) * g;
+            float l = ParamValidation.sanitizeSample(leftBuffer[i]) * g;
+            float r = ParamValidation.sanitizeSample(rightBuffer[i]) * g;
+            masterLeft[i] += l;
+            masterRight[i] += r;
+            if (captureStem) { stemLeft[i]=l; stemRight[i]=r; }
             }
         }
         observedGain = currentGain * autoGain;

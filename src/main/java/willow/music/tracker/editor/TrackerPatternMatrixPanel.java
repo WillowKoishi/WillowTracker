@@ -1,6 +1,7 @@
 package willow.music.tracker.editor;
 
 import willow.music.tracker.core.instrument.InstrumentDef;
+import willow.music.tracker.core.TrackRuntimeStatus;
 import willow.music.tracker.core.sequencer.ArrangementEntry;
 import willow.music.tracker.core.sequencer.Pattern;
 import willow.music.tracker.core.sequencer.TrackDef;
@@ -39,6 +40,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
     private static final int ROW_NUM_W = 48;
     private static final int COL_W = 130;
     private static final int ROW_H = 19;
+    private static final int COMMAND_H = 100;
 
     private static final String[] NOTE_NAMES = {
             "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"
@@ -118,7 +120,9 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             public void mousePressed(MouseEvent e) {
                 requestFocusInWindow();
                 int mx = e.getX();
+                if (mx < ROW_NUM_W) return;
                 int my = e.getY();
+                if (my >= getHeight() - COMMAND_H) return;
                 int trackCount = model.tracks().size();
                 if (trackCount == 0) return;
 
@@ -143,7 +147,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
 
                 // Click grid row -> move cursor to exact row & channel
                 int centerRow = getDisplayCenterRow();
-                int centerY = HEADER_H + (getHeight() - HEADER_H) / 2;
+                int centerY = HEADER_H + Math.max(0, getHeight() - HEADER_H - COMMAND_H) / 2;
                 int rowOffset = Math.round((my - centerY) / (float) ROW_H);
                 int targetRow = Math.max(0, Math.min(ROWS_PER_ORDER - 1, centerRow + rowOffset));
 
@@ -502,7 +506,8 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         g2.fillRect(0, 0, w, h);
 
         int centerRow = getDisplayCenterRow();
-        int centerY = HEADER_H + (h - HEADER_H) / 2;
+        int gridBottom = Math.max(HEADER_H, h - COMMAND_H);
+        int centerY = HEADER_H + (gridBottom - HEADER_H) / 2;
 
         // 1. Paint visible rows (classic centered scroll-lock matrix!)
         g2.setFont(RetroTrackerStyle.FONT_MONO);
@@ -511,7 +516,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
 
         for (int r = 0; r < ROWS_PER_ORDER; r++) {
             int y = centerY + (r - centerRow) * ROW_H - ROW_H / 2;
-            if (y + ROW_H < HEADER_H || y > h) continue;
+            if (y + ROW_H < HEADER_H || y >= gridBottom) continue;
 
             boolean isCursorRow = (r == cursorRow);
             if (isCursorRow) {
@@ -703,6 +708,39 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             g2.drawString(muted ? "[总线已静音]" : "音高   器   力", x + 6, WAVE_H + 30);
         }
 
+        // Fixed footer follows the same horizontal scrolling as its track, never the pattern rows.
+        g2.setColor(RetroTrackerStyle.BG_PANEL);
+        g2.fillRect(0, gridBottom, w, h - gridBottom);
+        g2.setFont(RetroTrackerStyle.FONT_UI_MICRO);
+        g2.setColor(RetroTrackerStyle.TEXT_DIM);
+        g2.drawString("执行", 10, gridBottom + 19);
+        for (int ch = 0; ch < trackCount; ch++) {
+            int x = ROW_NUM_W + ch * COL_W - scrollX;
+            if (x + COL_W < ROW_NUM_W || x >= w) continue;
+            Graphics2D footer = (Graphics2D) g2.create();
+            int footerLeft=Math.max(ROW_NUM_W,x+1);
+            footer.clipRect(footerLeft,gridBottom,Math.max(0,Math.min(w,x+COL_W-1)-footerLeft),COMMAND_H);
+            TrackRuntimeStatus st = model.trackRuntimeStatus(ch);
+            Color color = RetroTrackerStyle.busColor(tracks.get(ch).busName());
+            footer.setColor(color);
+            footer.drawRect(x + 2, gridBottom + 2, COL_W - 5, COMMAND_H - 5);
+            footer.drawString("当前轨道指令", x + 7, gridBottom + 17);
+            String state = !st.playing() ? "暂停 / 停止" : st.activeVoices() == 0 ? "等待音符"
+                    : st.activeVoices() == st.releasingVoices() ? "执行包络释放" : "执行合成 / 延音";
+            footer.setColor(RetroTrackerStyle.TEXT_BRIGHT);
+            footer.drawString(state, x + 7, gridBottom + 34);
+            String command = switch (st.lastCommand()) {
+                case TrackRuntimeStatus.NOTE_ON -> "ON " + formatMidiNote(st.midiNote()) + " M" + st.midiNote();
+                case TrackRuntimeStatus.NOTE_OFF -> "OFF " + formatMidiNote(st.midiNote()) + " M" + st.midiNote();
+                default -> "尚无音符指令";
+            };
+            footer.drawString(command, x + 7, gridBottom + 50);
+            footer.drawString("复音 " + st.activeVoices() + " 释 " + st.releasingVoices()
+                    + " 力 " + st.velocityPercent(), x + 7, gridBottom + 66);
+            footer.setColor(RetroTrackerStyle.TEXT_DIM);
+            footer.drawString(st.cutoffHz() > 0 ? "目标 " + st.cutoffHz() + " Hz" : "合成 / 包络", x + 7, gridBottom + 82);
+            footer.dispose();
+        }
         g2.dispose();
     }
 
