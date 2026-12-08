@@ -20,7 +20,9 @@ public final class V6AudioExportMain {
         EngineConfig config = EngineConfig.defaults();
         ModuleData module = VeridisQuoArrangementBuilder.buildFullArrangement(config.sampleRate(),config.masterSeed(),false);
         Files.createDirectories(out);
-        Files.write(out.resolve("project.wtk"),BinaryModuleCodec.encode(module,true));
+        // The editable project restarts the whole song cleanly; the finite WAV render below never loops.
+        ModuleData playbackProject=VeridisQuoArrangementBuilder.buildFullArrangement(config.sampleRate(),config.masterSeed(),true);
+        Files.write(out.resolve("project.wtk"),BinaryModuleCodec.encode(playbackProject,true));
         var bank = ModuleData.builder("V6 Presets and Bus FX").ppq(module.ppq()).tempoMap(module.tempoMap()).lengthTicks(3840);
         module.buses().forEach(bank::addBus);
         module.instruments().values().stream().filter(i -> i.synthType() != SynthType.SAMPLER).forEach(bank::addInstrument);

@@ -448,6 +448,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     }
 
     private void renderActiveVoices(int subOffset, int subFrames) {
+        for(int bus=0;bus<mixer.busCount();bus++)mixer.busAt(bus).advanceWidth(subOffset,subFrames);
         final int cap = voicePool.capacity();
         final int sr = config.sampleRate();
         final boolean captureScopes = this.trackScopesEnabled;
@@ -600,6 +601,8 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                         : trackGainAutomation[idx] + automationSmoothAlpha * (target - trackGainAutomation[idx]);
             } else if (automation.targetType(lane) == AutomationCurve.TargetType.BUS_GAIN) {
                 mixer.busAt(idx).setAutomationGain(target, snapImmediate ? 0.0f : 6.0f);
+            } else if (automation.targetType(lane) == AutomationCurve.TargetType.BUS_WIDTH) {
+                mixer.busAt(idx).setStereoWidth(target,snapImmediate);
             }
         }
     }

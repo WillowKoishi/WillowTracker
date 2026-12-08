@@ -77,11 +77,11 @@ public final class ModuleData {
 
         // Validate automation targets
         for (AutomationCurve curve : automations) {
-            if (curve.targetType() != AutomationCurve.TargetType.BUS_GAIN
+            if (curve.targetType() != AutomationCurve.TargetType.BUS_GAIN && curve.targetType() != AutomationCurve.TargetType.BUS_WIDTH
                     && curve.targetIndex() >= tracks.size()) {
                 throw new IllegalArgumentException("Automation references invalid trackIndex: " + curve.targetIndex());
             }
-            if (curve.targetType() == AutomationCurve.TargetType.BUS_GAIN
+            if ((curve.targetType() == AutomationCurve.TargetType.BUS_GAIN || curve.targetType() == AutomationCurve.TargetType.BUS_WIDTH)
                     && curve.targetIndex() >= buses.size()) {
                 throw new IllegalArgumentException("Automation references invalid busIndex: " + curve.targetIndex());
             }

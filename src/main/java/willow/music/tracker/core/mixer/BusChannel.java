@@ -34,11 +34,17 @@ public final class BusChannel {
     private float autoTarget = 1.0f;
     private float autoStepPerSample = 0.0f;
     private int autoRampSamplesRemaining = 0;
+    private final float[] widthCurve;
+    private final float widthAlpha;
+    private float width=1, widthTarget=1;
 
     public BusChannel(BusDef def, int sampleRate, int maxBlockSize) {
         this.index = def.index();
         this.name = def.name();
         this.sampleRate = sampleRate;
+        this.widthCurve=new float[maxBlockSize];
+        Arrays.fill(widthCurve,1);
+        this.widthAlpha=(float)(1-Math.exp(-1.0/(sampleRate*.006)));
         this.leftBuffer = new float[maxBlockSize];
         this.rightBuffer = new float[maxBlockSize];
         this.stemLeft = new float[maxBlockSize];
@@ -136,6 +142,21 @@ public final class BusChannel {
         Arrays.fill(rightBuffer, 0, frames, 0.0f);
     }
 
+    public void setStereoWidth(float target, boolean snap) {
+        widthTarget=Math.max(0,Math.min(2,Float.isFinite(target)?target:1));
+        if(snap)width=widthTarget;
+    }
+
+    /** Capture the control value for each render segment, before post-FX mixing later in the block. */
+    public void advanceWidth(int offset,int frames) {
+        if(width==widthTarget){Arrays.fill(widthCurve,offset,offset+frames,width);return;}
+        for(int i=offset;i<offset+frames;i++) {
+            width+=widthAlpha*(widthTarget-width);
+            if(Math.abs(widthTarget-width)<1e-6f)width=widthTarget;
+            widthCurve[i]=width;
+        }
+    }
+
     /**
      * Runs this bus's isolated DSP chain (always advancing internal DSP/LFO states even while muted),
      * then applies post-FX smoothed gain and accumulates into the master stereo buffers.
@@ -144,6 +165,12 @@ public final class BusChannel {
         if (captureStem) { Arrays.fill(stemLeft,0,frames,0); Arrays.fill(stemRight,0,frames,0); }
         for (int e = 0; e < effects.length; e++) {
             effects[e].process(leftBuffer, rightBuffer, 0, frames);
+        }
+        for(int i=0;i<frames;i++) {
+            if(widthCurve[i]==1)continue;
+            float mid=(leftBuffer[i]+rightBuffer[i])*.5f;
+            float side=(leftBuffer[i]-rightBuffer[i])*.5f*widthCurve[i];
+            leftBuffer[i]=mid+side;rightBuffer[i]=mid-side;
         }
 
         // Fast path: strictly silent steady-state -> zero contribution to master.

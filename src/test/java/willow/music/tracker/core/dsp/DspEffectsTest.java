@@ -20,6 +20,42 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DspEffectsTest {
 
     @Test
+    void roomPredelayStereoReflectionsAndResetWorkWithoutRenderAllocation() {
+        RoomReverbEffect room=new RoomReverbEffect(1.9f,.38f,.32f,22,.75f,.9f,1);
+        room.prepare(48000,256);
+        float[] l=new float[256],r=new float[256];
+        double wetEnergy=0,sideEnergy=0;
+        for(int pos=0;pos<48000;pos+=256) {
+            java.util.Arrays.fill(l,0);java.util.Arrays.fill(r,0);
+            if(pos==0)l[0]=r[0]=1;
+            room.process(l,r,0,256);
+            for(int i=0;i<256;i++) {
+                int frame=pos+i;
+                assertTrue(Float.isFinite(l[i])&&Float.isFinite(r[i]));
+                if(frame>0&&frame<1056) {
+                    assertEquals(0,l[i],1e-7f,"Wet sound must respect the 22 ms predelay");
+                    assertEquals(0,r[i],1e-7f);
+                }
+                if(frame>1056) {
+                    wetEnergy+=l[i]*l[i]+r[i]*r[i];
+                    sideEnergy+=(l[i]-r[i])*(l[i]-r[i]);
+                }
+            }
+        }
+        assertTrue(wetEnergy>.001);assertTrue(sideEnergy>wetEnergy*.01,"Reflections must have stereo structure");
+        room.reset();java.util.Arrays.fill(l,0);java.util.Arrays.fill(r,0);
+        for(int block=0;block<100;block++) {
+            room.process(l,r,0,256);
+            for(int i=0;i<256;i++){assertEquals(0,l[i],0);assertEquals(0,r[i],0);}
+        }
+        ThreadMXBean bean=(ThreadMXBean)ManagementFactory.getThreadMXBean();
+        for(int i=0;i<300;i++)room.process(l,r,0,256);
+        long before=bean.getCurrentThreadAllocatedBytes();
+        for(int i=0;i<300;i++)room.process(l,r,0,256);
+        assertEquals(0,bean.getCurrentThreadAllocatedBytes()-before);
+    }
+
+    @Test
     void biquadHpfAndPeakingMatchExpectedFrequencyResponse() {
         int sr = 48_000;
         BiquadEqEffect hpf = BiquadEqEffect.hpf(200.0f);

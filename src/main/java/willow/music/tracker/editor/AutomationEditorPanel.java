@@ -196,6 +196,7 @@ public final class AutomationEditorPanel extends JPanel {
                 case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(template.targetIndex());
                 case TRACK_GAIN -> AutomationCurve.trackGain(template.targetIndex());
                 case BUS_GAIN -> AutomationCurve.busGain(template.targetIndex());
+                case BUS_WIDTH -> AutomationCurve.busWidth(template.targetIndex());
             };
             for (AutomationCurve.Point p : pts) {
                 b.point(p.tick(), p.value(), p.interpolation());
