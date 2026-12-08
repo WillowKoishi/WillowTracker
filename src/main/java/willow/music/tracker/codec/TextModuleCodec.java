@@ -64,8 +64,11 @@ public final class TextModuleCodec {
         for (Pattern pat : m.patterns().values()) {
             sb.append("PATTERN ").append(escape(pat.id())).append(' ').append(pat.lengthTicks()).append('\n');
             for (NoteEvent ev : pat.events()) {
-                sb.append(String.format(Locale.ROOT, "  EV %d %s %d %d %.6f %d%n",
+                if (!ev.pitchChanges().isEmpty()) throw new UnsupportedOperationException("Use .wtk for FC14 pitch commands");
+                sb.append(String.format(Locale.ROOT, "  EV %d %s %d %d %.6f %d",
                         ev.tickOffset(), ev.type().name(), ev.noteId(), ev.midiNote(), ev.velocity(), ev.microtimingFrames()));
+                if (ev.instrumentId() != null) sb.append(' ').append(escape(ev.instrumentId()));
+                sb.append('\n');
             }
             sb.append("END_PATTERN\n");
         }
@@ -235,7 +238,7 @@ public final class TextModuleCodec {
                 case "EV" -> curPat.addEvent(new NoteEvent(
                         Long.parseLong(tok[1]), NoteEvent.Type.valueOf(tok[2]),
                         Integer.parseInt(tok[3]), Integer.parseInt(tok[4]),
-                        Float.parseFloat(tok[5]), Integer.parseInt(tok[6])));
+                        Float.parseFloat(tok[5]), Integer.parseInt(tok[6]), tok.length > 7 ? unescape(tok[7]) : null));
                 case "END_PATTERN" -> {
                     patterns.add(curPat.build());
                     curPat = null;
@@ -353,6 +356,7 @@ public final class TextModuleCodec {
             }
             case SAMPLER -> throw new UnsupportedOperationException(
                     "TextModuleCodec does not inline binary PCM samples; use BinaryModuleCodec (.wtk) for SAMPLER patches");
+            case FC14 -> throw new UnsupportedOperationException("Use .wtk for FC14 instruments");
         }
     }
 

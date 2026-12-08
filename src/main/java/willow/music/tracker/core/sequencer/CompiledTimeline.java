@@ -1,5 +1,7 @@
 package willow.music.tracker.core.sequencer;
 
+import willow.music.tracker.core.synth.Fc14VoiceState;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -25,6 +27,8 @@ public final class CompiledTimeline {
     private final int[] noteIds;
     private final int[] midiNotes;
     private final float[] velocities;
+    private final String[] instrumentIds;
+    private final Fc14VoiceState.PitchChange[][] pitchChanges;
 
     // Precomputed sparse seek checkpoints (compact CSR-style flattened primitive arrays)
     private final int checkpointCount;
@@ -57,6 +61,8 @@ public final class CompiledTimeline {
             int noteId,
             int midiNote,
             float velocity,
+            String instrumentId,
+            Fc14VoiceState.PitchChange[] pitchChanges,
             int seqOrder) {
     }
 
@@ -87,6 +93,8 @@ public final class CompiledTimeline {
         this.noteIds = new int[eventCount];
         this.midiNotes = new int[eventCount];
         this.velocities = new float[eventCount];
+        this.instrumentIds = new String[eventCount];
+        this.pitchChanges = new Fc14VoiceState.PitchChange[eventCount][];
 
         for (int i = 0; i < eventCount; i++) {
             RawEvent e = sorted.get(i);
@@ -97,6 +105,8 @@ public final class CompiledTimeline {
             this.noteIds[i] = e.noteId;
             this.midiNotes[i] = e.midiNote;
             this.velocities[i] = e.velocity;
+            this.instrumentIds[i] = e.instrumentId;
+            this.pitchChanges[i] = e.pitchChanges;
         }
 
         // Build sparse seek checkpoints every CHECKPOINT_EVENT_STRIDE events at load time.
@@ -191,7 +201,8 @@ public final class CompiledTimeline {
                     byte type = ne.type() == NoteEvent.Type.NOTE_ON ? TYPE_NOTE_ON : TYPE_NOTE_OFF;
                     raw.add(new RawEvent(
                             frame, absTick, entry.trackIndex(), type,
-                            ne.noteId(), ne.midiNote(), ne.velocity(), seqOrder++));
+                            ne.noteId(), ne.midiNote(), ne.velocity(), ne.instrumentId(),
+                            compilePitchChanges(ne, compiledTempo, absTick, frame), seqOrder++));
                 }
             }
         }
@@ -216,6 +227,19 @@ public final class CompiledTimeline {
                 module.loopEndTick(),
                 exactLoopStart,
                 exactLoopEnd);
+    }
+
+    private static Fc14VoiceState.PitchChange[] compilePitchChanges(NoteEvent event,
+            TempoMap.Compiled tempo, long tick, long frame) {
+        if (event.pitchChanges().isEmpty()) return Fc14VoiceState.NO_PITCH_CHANGES;
+        var changes = new Fc14VoiceState.PitchChange[event.pitchChanges().size()];
+        for (int i = 0; i < changes.length; i++) {
+            NoteEvent.PitchChange change = event.pitchChanges().get(i);
+            long at = tempo.tickToFrame(Math.addExact(tick, change.tickOffset())) + event.microtimingFrames();
+            changes[i] = new Fc14VoiceState.PitchChange(Math.max(0, at - frame),
+                    change.semitones(), change.periodSlide());
+        }
+        return changes;
     }
 
     public int lowerBoundByFrame(long targetFrame) {
@@ -272,6 +296,8 @@ public final class CompiledTimeline {
     public int noteId(int index) { return noteIds[index]; }
     public int midiNote(int index) { return midiNotes[index]; }
     public float velocity(int index) { return velocities[index]; }
+    public String instrumentId(int index) { return instrumentIds[index]; }
+    public Fc14VoiceState.PitchChange[] pitchChanges(int index) { return pitchChanges[index]; }
     public long songEndFrame() { return songEndFrame; }
     public boolean loopEnabled() { return loopEnabled; }
     public long loopStartTick() { return loopStartTick; }

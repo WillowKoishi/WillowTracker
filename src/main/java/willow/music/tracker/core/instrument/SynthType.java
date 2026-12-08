@@ -11,5 +11,7 @@ public enum SynthType {
     /** 3-Oscillator Subtractive synthesizer with per-voice TPT SVF (M3). */
     SUBTRACTIVE,
     /** Memory-resident PCM mono/stereo sampler with Hermite interpolation & loop points (M3). */
-    SAMPLER
+    SAMPLER,
+    /** Future Composer instrument with wave and pitch scripts. */
+    FC14
 }

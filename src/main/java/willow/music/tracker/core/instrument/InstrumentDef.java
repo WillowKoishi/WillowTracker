@@ -21,6 +21,7 @@ public final class InstrumentDef {
     private final FmPatchDef fmPatch;
     private final SubtractivePatchDef subtractivePatch;
     private final SamplerPatchDef samplerPatch;
+    private final Fc14Patch fc14Patch;
     private final float pulseDuty;
     private final float gain;
     private final float detuneCents;
@@ -43,6 +44,7 @@ public final class InstrumentDef {
         this.fmPatch = builder.fmPatch;
         this.subtractivePatch = builder.subtractivePatch;
         this.samplerPatch = builder.samplerPatch;
+        this.fc14Patch = builder.fc14Patch;
         if (this.synthType == SynthType.FM && this.fmPatch == null) {
             throw new IllegalArgumentException("FM instrument requires non-null fmPatch");
         }
@@ -105,6 +107,8 @@ public final class InstrumentDef {
         return samplerPatch;
     }
 
+    public Fc14Patch fc14Patch() { return fc14Patch; }
+
     public float pulseDuty() {
         return pulseDuty;
     }
@@ -161,6 +165,7 @@ public final class InstrumentDef {
         private FmPatchDef fmPatch = null;
         private SubtractivePatchDef subtractivePatch = null;
         private SamplerPatchDef samplerPatch = null;
+        private Fc14Patch fc14Patch;
         private float pulseDuty = 0.5f;
         private float gain = 0.8f;
         private float detuneCents = 0.0f;
@@ -205,6 +210,12 @@ public final class InstrumentDef {
         public Builder samplerPatch(SamplerPatchDef samplerPatch) {
             this.synthType = SynthType.SAMPLER;
             this.samplerPatch = Objects.requireNonNull(samplerPatch, "samplerPatch");
+            return this;
+        }
+
+        public Builder fc14Patch(Fc14Patch patch) {
+            this.synthType = SynthType.FC14;
+            this.fc14Patch = Objects.requireNonNull(patch, "fc14Patch");
             return this;
         }
 

@@ -114,6 +114,7 @@ public final class InstrumentEditorPanel extends JPanel {
             case FM -> "6-OP FM";
             case SUBTRACTIVE -> "减法合成";
             case SAMPLER -> "采样/程序化鼓";
+            case FC14 -> "Future Composer 1.4";
         };
     }
 
@@ -147,6 +148,11 @@ public final class InstrumentEditorPanel extends JPanel {
             case FM -> buildFmEditor(inst);
             case SUBTRACTIVE -> buildSubtractiveEditor(inst);
             case SAMPLER -> buildSamplerPreview(inst);
+            case FC14 -> {
+                JPanel description = new JPanel(new FlowLayout(FlowLayout.LEFT));
+                description.add(new JLabel("播放原始 FC14 波形和音色指令。"));
+                yield description;
+            }
             case BASIC -> buildBasicEditor(inst);
         };
         JScrollPane bodyScroll = new JScrollPane(body);

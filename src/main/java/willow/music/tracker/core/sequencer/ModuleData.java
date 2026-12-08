@@ -48,6 +48,14 @@ public final class ModuleData {
         this.arrangement = List.copyOf(builder.arrangement);
         this.automations = List.copyOf(builder.automations);
 
+        for (Pattern pattern : patterns.values()) {
+            for (NoteEvent event : pattern.events()) {
+                if (event.instrumentId() != null && !instruments.containsKey(event.instrumentId())) {
+                    throw new IllegalArgumentException("Unknown note instrument: " + event.instrumentId());
+                }
+            }
+        }
+
         // Validate bus names & indices uniqueness
         Map<String, Integer> busMap = new LinkedHashMap<>();
         for (int i = 0; i < buses.size(); i++) {

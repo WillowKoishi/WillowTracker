@@ -34,6 +34,13 @@ import java.util.function.Consumer;
  */
 public final class TrackerPatternMatrixPanel extends JPanel {
 
+    private String selectedNoteInstrumentId;
+
+    public void setSelectedNoteInstrumentId(String id) {
+        selectedNoteInstrumentId = id;
+        fireStatusUpdate();
+    }
+
     public static final int ROWS_PER_ORDER = 64; // 4 bars x 16 sixteenth-notes
     private static final int WAVE_H = 44;        // Dedicated per-track Synthwave CRT oscilloscope strip!
     private static final int TITLE_H = 34;       // Track name + column sub-header
@@ -329,7 +336,8 @@ public final class TrackerPatternMatrixPanel extends JPanel {
                 if (semi != null && !e.isControlDown() && !e.isMetaDown() && !e.isAltDown()) {
                     int midi = Math.max(12, Math.min(108, (editOctave + 1) * 12 + semi));
                     TrackDef tr = model.tracks().get(cursorChannel);
-                    InstrumentDef inst = model.instruments().get(tr.instrumentId());
+                    InstrumentDef inst = selectedNoteInstrumentId == null ? model.instruments().get(tr.instrumentId())
+                            : model.instruments().getOrDefault(selectedNoteInstrumentId, model.instruments().get(tr.instrumentId()));
                     model.auditionNotes(inst, new int[]{midi}, 0.28);
                     if (editMode && !model.isPlaybackRunning()) {
                         writeNoteAtCursor(midi, 0.85f);
@@ -401,7 +409,8 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         long targetTick = localTick;
         notes.removeIf(n -> Math.abs(n.startTick() - targetTick) < stepTicks / 2);
         long dur = Math.min(stepTicks * 2L, pat.lengthTicks() - targetTick);
-        notes.add(new EditorProjectModel.EditableNote(targetTick, Math.max(60L, dur), midiNote, velocity));
+        String instrumentId = selectedNoteInstrumentId != null && model.instruments().containsKey(selectedNoteInstrumentId) ? selectedNoteInstrumentId : null;
+        notes.add(new EditorProjectModel.EditableNote(targetTick, Math.max(60L, dur), midiNote, velocity, instrumentId));
         model.updatePatternNotes(patId, pat.lengthTicks(), notes);
         cacheDirty = true;
         repaint();

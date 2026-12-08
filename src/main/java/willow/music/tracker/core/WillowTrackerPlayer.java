@@ -565,15 +565,17 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
             trackLastCommands[trackIdx] = TrackRuntimeStatus.NOTE_ON | (midiNote << 2)
                     | (Math.round(vel * 100.0f) << 9);
             int busIdx = mixer.trackBusIndex(trackIdx);
-            voicePool.noteOn(
+            Voice voice = voicePool.noteOn(
                     trackIdx,
                     busIdx,
-                    trackInstruments[trackIdx],
+                    timeline.instrumentId(index) == null ? trackInstruments[trackIdx]
+                            : module.instruments().get(timeline.instrumentId(index)),
                     trackPolyphonyLimits[trackIdx],
                     noteId,
                     midiNote,
                     vel,
                     ordinal);
+            voice.setFc14PitchChanges(timeline.pitchChanges(index));
         } else {
             trackLastCommands[trackIdx] = TrackRuntimeStatus.NOTE_OFF | (midiNote << 2);
             voicePool.noteOff(trackIdx, noteId, midiNote);
@@ -717,12 +719,14 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
             Voice v = voicePool.noteOn(
                     trackIdx,
                     busIdx,
-                    trackInstruments[trackIdx],
+                    timeline.instrumentId(seekActiveOrdinal[j]) == null ? trackInstruments[trackIdx]
+                            : module.instruments().get(timeline.instrumentId(seekActiveOrdinal[j])),
                     trackPolyphonyLimits[trackIdx],
                     seekActiveNoteId[j],
                     seekActiveMidi[j],
                     seekActiveVel[j],
                     seekActiveOrdinal[j]);
+            v.setFc14PitchChanges(timeline.pitchChanges(seekActiveOrdinal[j]));
             trackLastCommands[trackIdx] = TrackRuntimeStatus.NOTE_ON | (seekActiveMidi[j] << 2)
                     | (Math.round(seekActiveVel[j] * 100.0f) << 9);
             long elapsed = targetFrame - seekActiveFrame[j];

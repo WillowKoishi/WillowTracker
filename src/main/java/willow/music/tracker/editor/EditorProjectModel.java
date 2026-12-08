@@ -4,6 +4,7 @@ import willow.music.tracker.adapter.JavaSoundRealtimeAdapter;
 import willow.music.tracker.api.EngineConfig;
 import willow.music.tracker.api.TrackerPlayer;
 import willow.music.tracker.codec.BinaryModuleCodec;
+import willow.music.tracker.codec.Fc14Importer;
 import willow.music.tracker.codec.Dx7SysexImporter;
 import willow.music.tracker.codec.SmfMidiImporter;
 import willow.music.tracker.core.WillowTrackerPlayer;
@@ -44,7 +45,17 @@ import java.util.function.BooleanSupplier;
  */
 public final class EditorProjectModel {
 
-    public record EditableNote(long startTick, long durationTicks, int midiNote, float velocity) {
+    public record EditableNote(long startTick, long durationTicks, int midiNote, float velocity, String instrumentId,
+                               List<NoteEvent.PitchChange> pitchChanges) {
+        public EditableNote {
+            pitchChanges = List.copyOf(pitchChanges);
+        }
+        public EditableNote(long startTick, long durationTicks, int midiNote, float velocity, String instrumentId) {
+            this(startTick, durationTicks, midiNote, velocity, instrumentId, List.of());
+        }
+        public EditableNote(long startTick, long durationTicks, int midiNote, float velocity) {
+            this(startTick, durationTicks, midiNote, velocity, null);
+        }
     }
 
     public interface Listener {
@@ -892,7 +903,7 @@ public final class EditorProjectModel {
                 if (list != null && !list.isEmpty()) {
                     NoteEvent on = list.remove(0);
                     long dur = Math.max(30L, ev.tickOffset() - on.tickOffset());
-                    notes.add(new EditableNote(on.tickOffset(), dur, on.midiNote(), on.velocity()));
+                    notes.add(new EditableNote(on.tickOffset(), dur, on.midiNote(), on.velocity(), on.instrumentId(), on.pitchChanges()));
                 }
             }
         }
@@ -900,7 +911,7 @@ public final class EditorProjectModel {
         for (List<NoteEvent> list : pending.values()) {
             for (NoteEvent on : list) {
                 long dur = Math.max(30L, pat.lengthTicks() - on.tickOffset());
-                notes.add(new EditableNote(on.tickOffset(), dur, on.midiNote(), on.velocity()));
+                notes.add(new EditableNote(on.tickOffset(), dur, on.midiNote(), on.velocity(), on.instrumentId(), on.pitchChanges()));
             }
         }
         notes.sort(Comparator.comparingLong(EditableNote::startTick).thenComparingInt(EditableNote::midiNote));
@@ -912,8 +923,12 @@ public final class EditorProjectModel {
         Pattern.Builder pb = Pattern.builder(patternId, Math.max(ppq, lengthTicks));
         for (EditableNote n : notes) {
             if (n.startTick() >= 0 && n.startTick() < lengthTicks) {
-                pb.addNote(n.startTick(), Math.max(30L, Math.min(n.durationTicks(), lengthTicks - n.startTick())),
-                        n.midiNote(), n.velocity());
+                long end = n.startTick() + Math.max(30L, Math.min(n.durationTicks(), lengthTicks - n.startTick()));
+                List<NoteEvent.PitchChange> changes = n.pitchChanges().stream()
+                        .filter(change -> change.tickOffset() < Math.min(lengthTicks, end) - n.startTick()).toList();
+                pb.addEvent(new NoteEvent(n.startTick(), NoteEvent.Type.NOTE_ON, 0, n.midiNote(), n.velocity(), 0,
+                        n.instrumentId(), changes));
+                pb.addEvent(NoteEvent.noteOff(Math.min(lengthTicks, end), n.midiNote()));
             }
         }
         patterns.put(patternId, pb.build());
@@ -1021,6 +1036,12 @@ public final class EditorProjectModel {
         double fileBpm = raw.tempoMap().getBpmAtTick(0L);
         ModuleData withFx = BinaryModuleCodec.decode(bytes, VeridisQuoBusConfig.fiveIsolatedBuses(fileBpm));
         loadModule(withFx);
+    }
+
+    public synchronized void importFc14(Path path) throws IOException {
+        String fileName = path.getFileName().toString();
+        int dot = fileName.lastIndexOf('.');
+        loadModule(Fc14Importer.importModule(Files.readAllBytes(path), dot > 0 ? fileName.substring(0, dot) : fileName));
     }
 
     public void exportWav(Path wavPath) throws IOException {

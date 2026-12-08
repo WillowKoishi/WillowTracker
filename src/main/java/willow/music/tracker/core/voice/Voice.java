@@ -9,6 +9,7 @@ import willow.music.tracker.core.instrument.SynthType;
 import willow.music.tracker.core.instrument.Waveform;
 import willow.music.tracker.core.synth.AdsrEnvelope;
 import willow.music.tracker.core.synth.DeterministicRng;
+import willow.music.tracker.core.synth.Fc14VoiceState;
 import willow.music.tracker.core.synth.FmVoiceState;
 import willow.music.tracker.core.synth.Oscillators;
 import willow.music.tracker.core.synth.SamplerVoiceState;
@@ -28,6 +29,7 @@ public final class Voice {
     private final FmVoiceState fmState = new FmVoiceState();
     private final SubtractiveVoiceState subState = new SubtractiveVoiceState();
     private final SamplerVoiceState samplerState = new SamplerVoiceState();
+    private final Fc14VoiceState fc14State = new Fc14VoiceState();
     private final DeterministicRng noiseRng = new DeterministicRng(1L);
 
     private boolean active;
@@ -127,6 +129,7 @@ public final class Voice {
             case SUBTRACTIVE -> this.subState.trigger(instrument.subtractivePatch(), midiNote, sampleRate, true);
             case SAMPLER -> this.samplerState.trigger(
                     instrument.samplerPatch(), midiNote, instrument.octaveShift(), instrument.detuneCents(), sampleRate);
+            case FC14 -> triggerFc14(sampleRate);
             case BASIC -> this.ampEnv.trigger(instrument.ampEnvelope(), sampleRate, true);
         }
     }
@@ -168,12 +171,21 @@ public final class Voice {
             case SUBTRACTIVE -> this.subState.trigger(instrument.subtractivePatch(), midiNote, sampleRate, retriggerEnvelope);
             case SAMPLER -> this.samplerState.trigger(
                     instrument.samplerPatch(), midiNote, instrument.octaveShift(), instrument.detuneCents(), sampleRate);
+            case FC14 -> triggerFc14(sampleRate);
             case BASIC -> {
                 if (retriggerEnvelope || this.ampEnv.isReleasing() || !this.ampEnv.isActive()) {
                     this.ampEnv.trigger(instrument.ampEnvelope(), sampleRate, false);
                 }
             }
         }
+    }
+
+    private void triggerFc14(int sampleRate) {
+        fc14State.trigger(instrument.fc14Patch(), midiNote, instrument.octaveShift(), instrument.detuneCents(), sampleRate);
+    }
+
+    public void setFc14PitchChanges(Fc14VoiceState.PitchChange[] changes) {
+        fc14State.pitchChanges(changes);
     }
 
     private void configurePitchSweep(InstrumentDef inst, int sampleRate) {
@@ -200,6 +212,7 @@ public final class Voice {
                 case FM -> fmState.release();
                 case SUBTRACTIVE -> subState.release();
                 case SAMPLER -> samplerState.release();
+                case FC14 -> active = false;
                 case BASIC -> ampEnv.release();
             }
         }
@@ -236,6 +249,7 @@ public final class Voice {
                     active = false;
                 }
             }
+            case FC14 -> fc14State.advanceSilent(frames);
             case BASIC -> {
                 ampEnv.advanceSilent(frames);
                 double dt = Math.min(0.49, currentFreqHz / Math.max(1, sampleRate));
@@ -315,6 +329,10 @@ public final class Voice {
                 renderSamplerAdd(
                         inst, busLeft, busRight, trackMonoOut, offset, frames,
                         trackLeftGain, trackRightGain, trackFilterCutoffOverrideHz, sampleRate);
+                return;
+            }
+            case FC14 -> {
+                renderFc14Add(busLeft, busRight, trackMonoOut, offset, frames, trackLeftGain, trackRightGain);
                 return;
             }
             case BASIC -> {
@@ -592,6 +610,29 @@ public final class Voice {
         }
     }
 
+    private void renderFc14Add(float[] left, float[] right, float[] scope, int offset, int frames,
+                               float leftGain, float rightGain) {
+        float gain = instrument.gain() * velocity;
+        for (int i = offset; i < offset + frames; i++) {
+            float sample = fc14State.nextSample() * gain;
+            if (declickRemaining > 0) {
+                sample += declickResidual;
+                declickResidual -= declickStep;
+                declickRemaining--;
+            }
+            if (choking) {
+                sample *= chokeGain;
+                chokeGain -= chokeStep;
+                if (chokeGain <= 0) { active = false; return; }
+            }
+            lastOutputSample = sample;
+            float l = sample * leftGain, r = sample * rightGain;
+            left[i] += l;
+            right[i] += r;
+            if (scope != null) scope[i] += (l + r) * 0.5f;
+        }
+    }
+
     public boolean isActive() {
         return active;
     }
@@ -607,6 +648,7 @@ public final class Voice {
             case FM -> fmState.areAllCarriersReleasing(instrument.fmPatch());
             case SUBTRACTIVE -> subState.isReleasing();
             case SAMPLER -> samplerState.isReleasing();
+            case FC14 -> false;
             case BASIC -> ampEnv.isReleasing();
         };
     }
@@ -620,6 +662,7 @@ public final class Voice {
             case FM -> fmState.currentCarrierEnergy(instrument.fmPatch()) * chokeMult;
             case SUBTRACTIVE -> subState.currentLevel() * chokeMult * velocity;
             case SAMPLER -> samplerState.currentLevel() * chokeMult * velocity;
+            case FC14 -> fc14State.currentLevel() * chokeMult * velocity;
             case BASIC -> ampEnv.currentLevel() * chokeMult * velocity;
         };
     }

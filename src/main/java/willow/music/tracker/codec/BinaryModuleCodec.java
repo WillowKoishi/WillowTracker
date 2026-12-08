@@ -4,6 +4,7 @@ import willow.music.tracker.core.automation.AutomationCurve;
 import willow.music.tracker.core.dsp.TptSvfFilter;
 import willow.music.tracker.core.dsp.EffectSpec;
 import willow.music.tracker.core.instrument.AdsrParams;
+import willow.music.tracker.core.instrument.Fc14Patch;
 import willow.music.tracker.core.instrument.FilterDef;
 import willow.music.tracker.core.instrument.FmOperatorDef;
 import willow.music.tracker.core.instrument.FmPatchDef;
@@ -48,7 +49,7 @@ import java.util.zip.Inflater;
 public final class BinaryModuleCodec {
 
     public static final byte[] MAGIC = {'W', 'T', 'K', '1'};
-    public static final int FORMAT_VERSION = 3; // BUS_WIDTH uses AUTO target ordinal 3.
+    public static final int FORMAT_VERSION = 5; // FC14 banks and per-note pitch commands.
     public static final int FLAG_DEFLATE = 0x0001;
 
     // Hard security limits against malformed inputs & decompression bombs
@@ -105,7 +106,13 @@ public final class BinaryModuleCodec {
         if (!sampleIds.isEmpty()) {
             writeChunk(body, "SAMP", encodeSamples(sampleMap, sampleIds));
         }
-        writeChunk(body, "INST", encodeInstruments(module, instIds));
+        Map<Fc14Patch.Bank, Integer> fc14Banks = new LinkedHashMap<>();
+        for (String id : instIds) {
+            Fc14Patch patch = module.instruments().get(id).fc14Patch();
+            if (patch != null) fc14Banks.computeIfAbsent(patch.bank(), bank -> fc14Banks.size());
+        }
+        if (!fc14Banks.isEmpty()) writeChunk(body, "FC14", encodeFc14Banks(fc14Banks));
+        writeChunk(body, "INST", encodeInstruments(module, instIds, fc14Banks));
         writeChunk(body, "PATT", encodePatterns(module, patternIds));
         writeChunk(body, "ARRG", encodeArrangement(module, patternIndex));
         if (!module.automations().isEmpty()) {
@@ -209,10 +216,12 @@ public final class BinaryModuleCodec {
         Map<String, SampleData> samples = chunks.containsKey("SAMP")
                 ? decodeSamples(chunks.get("SAMP"))
                 : Map.of();
-        List<InstrumentDef> instruments = decodeInstruments(instBytes, samples);
+        List<Fc14Patch.Bank> fc14Banks = version >= 5 && chunks.containsKey("FC14")
+                ? decodeFc14Banks(chunks.get("FC14")) : List.of();
+        List<InstrumentDef> instruments = decodeInstruments(instBytes, samples, fc14Banks);
         BussTrackData bt = decodeBusesAndTracks(bussBytes, instruments, busEffectTemplate);
         if (chunks.containsKey("BFX1")) bt = new BussTrackData(decodeBusEffects(chunks.get("BFX1"),bt.buses),bt.tracks);
-        List<Pattern> patterns = decodePatterns(pattBytes);
+        List<Pattern> patterns = decodePatterns(pattBytes, version);
         List<ArrangementEntry> arrangement = decodeArrangement(arrgBytes, patterns, bt.tracks.size());
         List<AutomationCurve> automations = chunks.containsKey("AUTO")
                 ? decodeAutomations(chunks.get("AUTO"))
@@ -236,7 +245,7 @@ public final class BinaryModuleCodec {
 
     private static boolean isKnownChunk(String id) {
         return switch (id) {
-            case "HEAD", "BUSS", "BFX1", "SAMP", "INST", "PATT", "ARRG", "AUTO" -> true;
+            case "HEAD", "BUSS", "BFX1", "SAMP", "INST", "PATT", "ARRG", "AUTO", "FC14" -> true;
             default -> false;
         };
     }
@@ -474,7 +483,56 @@ public final class BinaryModuleCodec {
 
     // ---- INST ----
 
-    private static byte[] encodeInstruments(ModuleData m, List<String> instIds) throws IOException {
+    private static byte[] encodeFc14Banks(Map<Fc14Patch.Bank, Integer> banks) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        writeVarLong(out, banks.size());
+        for (Fc14Patch.Bank bank : banks.keySet()) {
+            writeBlob(out, bank.frequencyScripts());
+            writeBlob(out, bank.volumeScripts());
+            for (Fc14Patch.Wave wave : bank.waves()) {
+                writeBlob(out, wave.pcm());
+                writeVarLong(out, wave.loopStart());
+                writeVarLong(out, wave.loopLength());
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private static List<Fc14Patch.Bank> decodeFc14Banks(byte[] data) throws IOException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
+        int count = (int) readVarLongBounded(in, 1, MAX_INSTRUMENTS, "FC14 bank count");
+        List<Fc14Patch.Bank> banks = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            byte[] frequency = readBlob(in, Fc14Patch.MAX_SCRIPT_BYTES);
+            byte[] volume = readBlob(in, Fc14Patch.MAX_SCRIPT_BYTES);
+            List<Fc14Patch.Wave> waves = new ArrayList<>(Fc14Patch.WAVE_COUNT);
+            for (int w = 0; w < Fc14Patch.WAVE_COUNT; w++) {
+                byte[] pcm = readBlob(in, Fc14Patch.MAX_WAVE_BYTES);
+                int start = (int) readVarLongBounded(in, 0, Fc14Patch.MAX_WAVE_BYTES, "FC14 loop start");
+                int length = (int) readVarLongBounded(in, 0, Fc14Patch.MAX_WAVE_BYTES, "FC14 loop length");
+                waves.add(new Fc14Patch.Wave(pcm, start, length));
+            }
+            banks.add(new Fc14Patch.Bank(frequency, volume, waves));
+        }
+        if (in.available() != 0) throw new IOException("Unexpected data after FC14 banks");
+        return banks;
+    }
+
+    private static void writeBlob(DataOutputStream out, byte[] data) throws IOException {
+        writeVarLong(out, data.length);
+        out.write(data);
+    }
+
+    private static byte[] readBlob(DataInputStream in, int limit) throws IOException {
+        int length = (int) readVarLongBounded(in, 0, limit, "FC14 blob length");
+        byte[] data = new byte[length];
+        in.readFully(data);
+        return data;
+    }
+
+    private static byte[] encodeInstruments(ModuleData m, List<String> instIds,
+                                            Map<Fc14Patch.Bank, Integer> fc14Banks) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(1024);
         DataOutputStream out = new DataOutputStream(baos);
         writeVarLong(out, instIds.size());
@@ -511,12 +569,18 @@ public final class BinaryModuleCodec {
                     writeFilter(out, sp.filter());
                     out.writeBoolean(sp.ignorePitch());
                 }
+                case FC14 -> {
+                    Fc14Patch patch = inst.fc14Patch();
+                    writeVarLong(out, fc14Banks.get(patch.bank()));
+                    out.writeByte(patch.instrument());
+                }
             }
         }
         return baos.toByteArray();
     }
 
-    private static List<InstrumentDef> decodeInstruments(byte[] data, Map<String, SampleData> samples) throws IOException {
+    private static List<InstrumentDef> decodeInstruments(byte[] data, Map<String, SampleData> samples,
+                                                         List<Fc14Patch.Bank> fc14Banks) throws IOException {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
         int count = (int) readVarLongBounded(in, 1, MAX_INSTRUMENTS, "instrumentCount");
         SynthType[] synthTypes = SynthType.values();
@@ -577,6 +641,10 @@ public final class BinaryModuleCodec {
                     FilterDef filt = readFilter(in);
                     boolean ignorePitch = in.readBoolean();
                     b.samplerPatch(new SamplerPatchDef(sd, amp, filt, ignorePitch));
+                }
+                case FC14 -> {
+                    int bank = (int) readVarLongBounded(in, 0, fc14Banks.size() - 1, "FC14 bank index");
+                    b.fc14Patch(new Fc14Patch(fc14Banks.get(bank), in.readUnsignedByte()));
                 }
             }
             result.add(b.build());
@@ -733,7 +801,9 @@ public final class BinaryModuleCodec {
 
                 int flags = (ev.type() == NoteEvent.Type.NOTE_ON ? 1 : 0)
                         | (ev.noteId() > 0 ? 2 : 0)
-                        | (ev.microtimingFrames() != 0 ? 4 : 0);
+                        | (ev.microtimingFrames() != 0 ? 4 : 0)
+                        | (ev.instrumentId() != null ? 8 : 0)
+                        | (!ev.pitchChanges().isEmpty() ? 16 : 0);
                 out.writeByte(flags);
                 out.writeByte(ev.midiNote());
                 if (ev.type() == NoteEvent.Type.NOTE_ON) {
@@ -747,12 +817,21 @@ public final class BinaryModuleCodec {
                 if (ev.microtimingFrames() != 0) {
                     out.writeInt(ev.microtimingFrames());
                 }
+                if (ev.instrumentId() != null) writeString(out, ev.instrumentId());
+                if (!ev.pitchChanges().isEmpty()) {
+                    writeVarLong(out, ev.pitchChanges().size());
+                    for (NoteEvent.PitchChange change : ev.pitchChanges()) {
+                        writeVarLong(out, change.tickOffset());
+                        out.writeByte(change.semitones());
+                        out.writeByte(change.periodSlide());
+                    }
+                }
             }
         }
         return baos.toByteArray();
     }
 
-    private static List<Pattern> decodePatterns(byte[] data) throws IOException {
+    private static List<Pattern> decodePatterns(byte[] data, int version) throws IOException {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
         int count = (int) readVarLongBounded(in, 0, MAX_PATTERNS, "patternCount");
         List<Pattern> result = new ArrayList<>(count);
@@ -765,6 +844,7 @@ public final class BinaryModuleCodec {
             for (int e = 0; e < evCount; e++) {
                 tick += readVarLongBounded(in, 0, lenTicks, "eventDeltaTick");
                 int flags = in.readUnsignedByte();
+                if ((flags & ~(version >= 5 ? 31 : 15)) != 0) throw new IOException("Invalid note event flags");
                 NoteEvent.Type type = (flags & 1) != 0 ? NoteEvent.Type.NOTE_ON : NoteEvent.Type.NOTE_OFF;
                 int midi = in.readUnsignedByte();
                 float vel = 0.0f;
@@ -777,7 +857,18 @@ public final class BinaryModuleCodec {
                 }
                 int noteId = (flags & 2) != 0 ? (int) readVarLongBounded(in, 0, Integer.MAX_VALUE, "noteId") : 0;
                 int micro = (flags & 4) != 0 ? in.readInt() : 0;
-                pb.addEvent(new NoteEvent(tick, type, noteId, midi, vel, micro));
+                String instrumentId = (flags & 8) != 0 ? readString(in) : null;
+                List<NoteEvent.PitchChange> changes = List.of();
+                if ((flags & 16) != 0) {
+                    int n = (int) readVarLongBounded(in, 1, NoteEvent.MAX_PITCH_CHANGES, "pitch change count");
+                    changes = new ArrayList<>(n);
+                    for (int c = 0; c < n; c++) {
+                        changes.add(new NoteEvent.PitchChange(
+                                readVarLongBounded(in, 0, Long.MAX_VALUE / 4, "pitch tick"),
+                                in.readByte(), in.readByte()));
+                    }
+                }
+                pb.addEvent(new NoteEvent(tick, type, noteId, midi, vel, micro, instrumentId, changes));
             }
             result.add(pb.build());
         }

@@ -106,10 +106,15 @@ public final class WillowTrackerEditorMain {
 
             @Override
             public void onOpenWtk() {
-                chooseFile(frame, "打开 .wtk 工程", "WillowTracker 工程 (*.wtk)", "wtk", false, p -> {
-                    model.openWtk(p);
+                chooseFile(frame, "打开 WTK 或 FC14", "WTK / Future Composer (*.wtk, *.fc14)", "wtk,fc14", false, p -> {
+                    if (p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".fc14")) {
+                        model.importFc14(p);
+                    } else {
+                        model.openWtk(p);
+                    }
                     matrix.setCurrentOrder(0, false);
                     frame.setTitle("WillowTracker v1.0 — " + model.title());
+                    matrix.requestFocusInWindow();
                 });
             }
 
@@ -231,7 +236,7 @@ public final class WillowTrackerEditorMain {
             JFrame frame, String title, String desc, String ext, boolean save, PathConsumer action) {
         JFileChooser fc = new JFileChooser();
         fc.setDialogTitle(title);
-        fc.setFileFilter(new FileNameExtensionFilter(desc, ext));
+        fc.setFileFilter(new FileNameExtensionFilter(desc, ext.split(",")));
         int res = save ? fc.showSaveDialog(frame) : fc.showOpenDialog(frame);
         if (res == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
             try {

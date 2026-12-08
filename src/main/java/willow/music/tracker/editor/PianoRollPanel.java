@@ -376,7 +376,8 @@ public final class PianoRollPanel extends JPanel {
                         notes.removeIf(n -> n.midiNote() == draggingNote.midiNote()
                                 && n.startTick() == draggingNote.startTick());
                         draggingNote = new EditorProjectModel.EditableNote(
-                                draggingNote.startTick(), newDur, draggingNote.midiNote(), draggingNote.velocity());
+                                draggingNote.startTick(), newDur, draggingNote.midiNote(), draggingNote.velocity(),
+                                draggingNote.instrumentId(), draggingNote.pitchChanges());
                         notes.add(draggingNote);
                         model.updatePatternNotes(selectedPatternId, pat.lengthTicks(), notes);
                     }

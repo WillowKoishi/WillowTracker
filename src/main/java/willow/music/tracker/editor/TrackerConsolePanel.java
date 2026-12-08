@@ -373,7 +373,7 @@ public final class TrackerConsolePanel extends JPanel {
         JPanel bottom = new JPanel(new GridLayout(2, 1, 0, 4));
         bottom.setBackground(RetroTrackerStyle.BG_PANEL);
 
-        JPanel viewRow = new JPanel(new GridLayout(1, 3, 3, 0));
+        JPanel viewRow = new JPanel(new GridLayout(1, 4, 3, 0));
         viewRow.setBackground(RetroTrackerStyle.BG_PANEL);
         viewMatrixBtn.setSelected(true);
         viewMatrixBtn.addActionListener(e -> { selectViewTab(LowerView.MATRIX); onSwitchView.accept(LowerView.MATRIX); });
@@ -382,9 +382,27 @@ public final class TrackerConsolePanel extends JPanel {
         viewRow.add(viewMatrixBtn);
         viewRow.add(viewSynthBtn);
         viewRow.add(viewAutoBtn);
+        JButton selectInstrument = RetroTrackerStyle.retroButton("选择音色");
+        selectInstrument.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        selectInstrument.setToolTipText("选择之后录入音符使用的音色");
+        selectInstrument.addActionListener(e -> {
+            List<InstrumentDef> choices = model.instruments().values().stream()
+                    .sorted(java.util.Comparator.comparing(InstrumentDef::name).thenComparing(InstrumentDef::id)).toList();
+            String[] labels = new String[choices.size() + 1];
+            labels[0] = "使用轨道默认音色";
+            for (int i = 0; i < choices.size(); i++) labels[i + 1] = choices.get(i).name() + " [" + choices.get(i).id() + "]";
+            Object selected = javax.swing.JOptionPane.showInputDialog(this, "选择录入音符的音色", "音色选择",
+                    javax.swing.JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
+            if (selected != null) {
+                int index = java.util.Arrays.asList(labels).indexOf(selected);
+                matrix.setSelectedNoteInstrumentId(index <= 0 ? null : choices.get(index - 1).id());
+                matrix.requestFocusInWindow();
+            }
+        });
+        viewRow.add(selectInstrument);
         bottom.add(viewRow);
 
-        JPanel fileRow = new JPanel(new GridLayout(1, 7, 2, 0));
+        JPanel fileRow = new JPanel(new GridLayout(1, 8, 2, 0));
         fileRow.setBackground(RetroTrackerStyle.BG_PANEL);
 
         undoBtn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
@@ -409,6 +427,11 @@ public final class TrackerConsolePanel extends JPanel {
         bMidi.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         bMidi.addActionListener(e -> cb.onImportMidi());
 
+        JButton bOpenWtk = RetroTrackerStyle.retroButton("导WTK");
+        bOpenWtk.setFont(RetroTrackerStyle.FONT_UI_SMALL);
+        bOpenWtk.setToolTipText("打开 WillowTracker 工程 (.wtk) 或导入 Future Composer (.fc14)");
+        bOpenWtk.addActionListener(e -> cb.onOpenWtk());
+
         JButton bWtk = RetroTrackerStyle.retroButton("存WTK");
         bWtk.setFont(RetroTrackerStyle.FONT_UI_SMALL);
         bWtk.addActionListener(e -> cb.onSaveWtk());
@@ -422,6 +445,7 @@ public final class TrackerConsolePanel extends JPanel {
         fileRow.add(bVq);
         fileRow.add(bOrig);
         fileRow.add(bMidi);
+        fileRow.add(bOpenWtk);
         fileRow.add(bWtk);
         fileRow.add(bWav);
         bottom.add(fileRow);
