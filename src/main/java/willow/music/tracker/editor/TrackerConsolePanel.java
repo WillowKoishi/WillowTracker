@@ -74,7 +74,7 @@ public final class TrackerConsolePanel extends JPanel {
     private final PerfMonitorCanvas perfCanvas = new PerfMonitorCanvas();
     private final OscilloscopeCanvas scopeCanvas = new OscilloscopeCanvas();
     private final JPanel busStripPanel = new JPanel(new GridLayout(1, 5, 4, 0));
-    private final List<JToggleButton> busMuteBtns = new ArrayList<>();
+    private final List<BusScopeButton> busMuteBtns = new ArrayList<>();
     private final List<JSlider> busSliders = new ArrayList<>();
 
     // Right: Instrument list + view tabs (crisp BMP symbols — zero unsupported color emojis!)
@@ -416,6 +416,9 @@ public final class TrackerConsolePanel extends JPanel {
     public void refreshLiveVisuals() {
         perfCanvas.repaint();
         scopeCanvas.repaint();
+        for (BusScopeButton button : busMuteBtns) {
+            button.refreshWaveform();
+        }
         syncCounters();
         suppressSelectionEvents = true;
         int ord = matrix.currentOrder();
@@ -497,10 +500,11 @@ public final class TrackerConsolePanel extends JPanel {
             Color col = RetroTrackerStyle.busColor(b.name());
 
             JPanel cell = new JPanel(new BorderLayout(0, 2));
-            cell.setBackground(RetroTrackerStyle.BG_CHASSIS);
+            cell.setBackground(Color.BLACK);
             cell.setBorder(RetroTrackerStyle.sunkenBevel());
 
-            JToggleButton btn = RetroTrackerStyle.retroToggle((i + 1) + " " + RetroTrackerStyle.busNameZh(b.name()), col);
+            BusScopeButton btn = new BusScopeButton(idx,
+                    (i + 1) + " " + RetroTrackerStyle.busNameZh(b.name()), col);
             btn.setFont(RetroTrackerStyle.FONT_UI_SMALL);
             btn.setSelected(!model.isBusMuted(i));
             btn.addMouseListener(new MouseAdapter() {
@@ -519,7 +523,7 @@ public final class TrackerConsolePanel extends JPanel {
             });
 
             JSlider sl = new JSlider(0, 150, Math.round(model.busFaderGain(i) * 100));
-            sl.setBackground(RetroTrackerStyle.BG_CHASSIS);
+            sl.setBackground(Color.BLACK);
             sl.setPreferredSize(new Dimension(60, 18));
             sl.addChangeListener(e -> model.setBusFaderGain(idx, sl.getValue() / 100.0f, 25.0f));
 
@@ -536,7 +540,7 @@ public final class TrackerConsolePanel extends JPanel {
     public void syncBusButtons() {
         for (int i = 0; i < busMuteBtns.size(); i++) {
             boolean active = !model.isBusMuted(i);
-            JToggleButton btn = busMuteBtns.get(i);
+            BusScopeButton btn = busMuteBtns.get(i);
             if (btn.isSelected() != active) {
                 btn.setSelected(active);
             }
@@ -545,6 +549,59 @@ public final class TrackerConsolePanel extends JPanel {
             btn.setText((i + 1) + " " + RetroTrackerStyle.busNameZh(b.name()) + soloMark);
         }
         matrix.repaint();
+    }
+
+    private final class BusScopeButton extends JToggleButton {
+        private final int busIndex;
+        private final Color traceColor;
+        private final float[] waveform = new float[128];
+
+        BusScopeButton(int busIndex, String label, Color traceColor) {
+            super(label);
+            this.busIndex = busIndex;
+            this.traceColor = traceColor;
+            setForeground(Color.WHITE);
+            setBackground(Color.BLACK);
+            setOpaque(false);
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setHorizontalAlignment(SwingConstants.CENTER);
+            setVerticalAlignment(SwingConstants.TOP);
+            setBorder(BorderFactory.createCompoundBorder(
+                    RetroTrackerStyle.sunkenBevel(),
+                    BorderFactory.createEmptyBorder(3, 2, 0, 2)));
+        }
+
+        void refreshWaveform() {
+            TrackerConsolePanel.this.model.copyBusWaveformSnapshot(busIndex, waveform);
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            g.setColor(Color.BLACK);
+            g.fillRect(0, 0, getWidth(), getHeight());
+
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(new Color(traceColor.getRed(), traceColor.getGreen(), traceColor.getBlue(),
+                    isSelected() ? 150 : 70));
+            float peak = 0.0f;
+            for (float sample : waveform) peak = Math.max(peak, Math.abs(sample));
+            float scale = (getHeight() * 0.27f) / Math.max(0.12f, peak);
+            int mid = Math.round(getHeight() * 0.68f);
+            int lastX = 0;
+            int lastY = mid - Math.round(waveform[0] * scale);
+            for (int x = 1; x < getWidth(); x++) {
+                int sampleIndex = x * (waveform.length - 1) / Math.max(1, getWidth() - 1);
+                int y = mid - Math.round(waveform[sampleIndex] * scale);
+                g2.drawLine(lastX, lastY, x, y);
+                lastX = x;
+                lastY = y;
+            }
+            g2.dispose();
+            super.paintComponent(g);
+        }
     }
 
     private JPanel stepperRow(String label, JLabel valueLbl, Runnable onDec, Runnable onInc) {

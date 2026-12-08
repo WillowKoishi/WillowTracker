@@ -53,12 +53,16 @@ class LoopRestartTest {
 
     @Test void codecsPreserveLoopPolicyRoomParametersAndTrackGain() throws Exception {
         var source=song();
+        var binary=BinaryModuleCodec.encode(source,true);
+        assertEquals(BinaryModuleCodec.FORMAT_VERSION,((binary[4]&0xff)<<8)|(binary[5]&0xff));
         for(var copy:List.of(TextModuleCodec.decode(TextModuleCodec.encode(source)),
-                BinaryModuleCodec.decode(BinaryModuleCodec.encode(source,true)))) {
+                BinaryModuleCodec.decode(binary))) {
             assertTrue(copy.resetOnLoop());assertEquals(source.loopEndTick(),copy.loopEndTick());
             assertEquals(source.buses().get(0).effectSpecs(),copy.buses().get(0).effectSpecs());
             assertEquals(AutomationCurve.TargetType.TRACK_GAIN,copy.automations().get(0).targetType());
-            assertEquals(AutomationCurve.TargetType.BUS_WIDTH,copy.automations().get(1).targetType());
+            assertEquals(source.automations().get(1).targetType(),copy.automations().get(1).targetType());
+            assertEquals(source.automations().get(1).targetIndex(),copy.automations().get(1).targetIndex());
+            assertEquals(source.automations().get(1).points(),copy.automations().get(1).points());
             var cfg=EngineConfig.defaults();float[] al=new float[25000],ar=new float[25000],bl=new float[25000],br=new float[25000];
             new WillowTrackerPlayer(source,cfg).render(al,ar,0,al.length);
             new WillowTrackerPlayer(copy,cfg).render(bl,br,0,bl.length);

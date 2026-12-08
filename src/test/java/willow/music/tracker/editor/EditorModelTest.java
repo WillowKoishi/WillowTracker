@@ -68,14 +68,17 @@ class EditorModelTest {
     }
 
     @Test
-    void f8StopResetsTickToZeroImmediatelyAndRealtimeUses40msBuffer() {
+    void f8StopResetsTickToZeroImmediatelyAndRealtimeUses32msBuffer() {
         EditorProjectModel model = new EditorProjectModel();
         model.loadVeridisQuoFullArrangement();
 
-        assertEquals(40.0, model.realtimeTargetBufferMs(), 1e-6);
+        assertEquals(32.0, model.realtimeTargetBufferMs(), 1e-6);
         assertEquals(512, model.realtimeWriteFrames());
+        assertEquals(16, model.realtimeSettings().ringCapacityBlocks());
+        assertEquals(12, model.realtimeSettings().targetFillBlocks());
+        assertEquals(.75, model.realtimeSettings().prefillRatio(), 1e-6);
         EditorProjectModel.PerfSnapshot pf = model.perfSnapshot();
-        assertEquals(40.0f, pf.bufferCapacityMs(), 0.5f);
+        assertEquals(32.0f, pf.bufferCapacityMs(), 0.5f);
         assertEquals(0L, pf.hardwareUnderrunCount());
         assertEquals(0L, pf.renderDeadlineMissCount());
 
@@ -117,6 +120,34 @@ class EditorModelTest {
         assertEquals(3, reloaded.tempoMap().changes().size());
         assertEquals(125.0, reloaded.tempoMap().getBpmAtTick(3840L), 1e-6);
         assertEquals(90.0, reloaded.tempoMap().getBpmAtTick(7680L), 1e-6);
+    }
+
+    @Test
+    void preservesLoopResetPolicyWhenLoadedAndSaved(@TempDir Path tempDir) throws Exception {
+        EditorProjectModel model = new EditorProjectModel();
+        ModuleData base = model.toModuleData();
+        for (boolean resetOnLoop : new boolean[]{false, true}) {
+            ModuleData.Builder builder = ModuleData.builder("Loop policy")
+                    .ppq(base.ppq())
+                    .tempoMap(base.tempoMap())
+                    .lengthTicks(base.lengthTicks())
+                    .loop(0, base.lengthTicks())
+                    .resetOnLoop(resetOnLoop);
+            base.buses().forEach(builder::addBus);
+            base.instruments().values().forEach(builder::addInstrument);
+            base.tracks().forEach(builder::addTrack);
+            base.patterns().values().forEach(builder::addPattern);
+            base.arrangement().forEach(builder::addArrangement);
+            base.automations().forEach(builder::addAutomation);
+
+            model.loadModule(builder.build());
+            assertEquals(resetOnLoop, model.toModuleData().resetOnLoop());
+            Path file = tempDir.resolve("loop-" + resetOnLoop + ".wtk");
+            model.saveWtk(file);
+            EditorProjectModel loaded = new EditorProjectModel();
+            loaded.openWtk(file);
+            assertEquals(resetOnLoop, loaded.toModuleData().resetOnLoop());
+        }
     }
 
     @Test

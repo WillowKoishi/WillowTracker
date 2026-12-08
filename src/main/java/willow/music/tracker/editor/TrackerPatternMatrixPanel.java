@@ -2,6 +2,7 @@ package willow.music.tracker.editor;
 
 import willow.music.tracker.core.instrument.InstrumentDef;
 import willow.music.tracker.core.TrackRuntimeStatus;
+import willow.music.tracker.core.automation.AutomationCurve;
 import willow.music.tracker.core.sequencer.ArrangementEntry;
 import willow.music.tracker.core.sequencer.Pattern;
 import willow.music.tracker.core.sequencer.TrackDef;
@@ -84,6 +85,8 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         long patternLocalTick = 0L;
     }
 
+    private record CurveTrace(int trackIndex, AutomationCurve.TargetType type, float maxValue, float[] values) { }
+
     private final EditorProjectModel model;
     private int currentOrder = 0;
     private int cursorRow = 0;
@@ -94,6 +97,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
     private int scrollX = 0;
 
     private CellData[][] gridCache = new CellData[0][0];
+    private List<CurveTrace> curveCache = List.of();
     private final float[] trackWaveScratch = new float[willow.music.tracker.core.WillowTrackerPlayer.TRACK_SCOPE_SIZE];
     private int cachedOrder = -1;
     private int cachedTrackCount = -1;
@@ -108,6 +112,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         setFocusable(true);
         setBorder(RetroTrackerStyle.sunkenBevel());
         setPreferredSize(new Dimension(1260, 480));
+        setToolTipText("播放中双击矩阵行跳转");
 
         model.addListener(() -> {
             cacheDirty = true;
@@ -153,7 +158,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
 
                 cursorChannel = ch;
                 cursorRow = targetRow;
-                if (model.isPlaybackRunning()) {
+                if (model.isPlaybackRunning() && e.getClickCount() >= 2) {
                     long stepTicks = Math.max(1L, model.ppq() / 4L);
                     long targetTick = (currentOrder * (long) ROWS_PER_ORDER + cursorRow) * stepTicks;
                     model.seekToTick(targetTick);
@@ -443,6 +448,22 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         long orderStartTick = currentOrder * (long) ROWS_PER_ORDER * stepTicks;
         long orderEndTick = orderStartTick + ROWS_PER_ORDER * stepTicks;
 
+        List<CurveTrace> traces = new ArrayList<>();
+        for (AutomationCurve curve : model.automations()) {
+            if (curve.targetType() != AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ
+                    && curve.targetType() != AutomationCurve.TargetType.TRACK_GAIN) continue;
+            if (curve.targetIndex() >= trackCount) continue;
+            float maxValue = 0;
+            for (AutomationCurve.Point point : curve.points()) maxValue = Math.max(maxValue, point.value());
+            if (maxValue == 0) continue;
+            float[] values = new float[ROWS_PER_ORDER];
+            for (int r = 0; r < ROWS_PER_ORDER; r++) {
+                values[r] = curve.evaluateAtTick(orderStartTick + r * stepTicks);
+            }
+            traces.add(new CurveTrace(curve.targetIndex(), curve.targetType(), maxValue, values));
+        }
+        curveCache = List.copyOf(traces);
+
         for (ArrangementEntry entry : model.arrangement()) {
             int ch = entry.trackIndex();
             if (ch < 0 || ch >= trackCount) continue;
@@ -509,7 +530,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
         int gridBottom = Math.max(HEADER_H, h - COMMAND_H);
         int centerY = HEADER_H + (gridBottom - HEADER_H) / 2;
 
-        // 1. Paint visible rows (classic centered scroll-lock matrix!)
+        // 1. Paint visible row backgrounds, then automation behind the cell text.
         g2.setFont(RetroTrackerStyle.FONT_MONO);
         FontMetrics fm = g2.getFontMetrics();
         int textYOff = (ROW_H + fm.getAscent() - fm.getDescent()) / 2;
@@ -531,6 +552,14 @@ public final class TrackerPatternMatrixPanel extends JPanel {
                 g2.setColor(RetroTrackerStyle.BG_CRT);
             }
             g2.fillRect(0, y, w, ROW_H);
+        }
+
+        paintAutomationCurves(g2, centerY, gridBottom, w);
+
+        for (int r = 0; r < ROWS_PER_ORDER; r++) {
+            int y = centerY + (r - centerRow) * ROW_H - ROW_H / 2;
+            if (y + ROW_H < HEADER_H || y >= gridBottom) continue;
+            boolean isCursorRow = r == cursorRow;
 
             // Center playhead bright phosphor scanlines
             if (isCursorRow) {
@@ -742,6 +771,30 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             footer.dispose();
         }
         g2.dispose();
+    }
+
+    private void paintAutomationCurves(Graphics2D g2, int centerY, int gridBottom, int width) {
+        Graphics2D curves = (Graphics2D) g2.create();
+        curves.clipRect(ROW_NUM_W, HEADER_H, width - ROW_NUM_W, gridBottom - HEADER_H);
+        curves.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        curves.setStroke(new BasicStroke(2.0f));
+        for (CurveTrace trace : curveCache) {
+            int left = ROW_NUM_W + trace.trackIndex() * COL_W - scrollX + 3;
+            if (left + COL_W < ROW_NUM_W || left > width) continue;
+            curves.setColor(trace.type() == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ
+                    ? new Color(255, 46, 80, 150) : new Color(255, 184, 48, 135));
+            float[] values = trace.values();
+            int x0 = left + Math.round(values[0] / trace.maxValue() * (COL_W - 6));
+            int y0 = centerY - cursorRow * ROW_H;
+            for (int r = 1; r < ROWS_PER_ORDER; r++) {
+                int x1 = left + Math.round(values[r] / trace.maxValue() * (COL_W - 6));
+                int y1 = y0 + ROW_H;
+                curves.drawLine(x0, y0, x1, y1);
+                x0 = x1;
+                y0 = y1;
+            }
+        }
+        curves.dispose();
     }
 
     private void fireStatusUpdate() {

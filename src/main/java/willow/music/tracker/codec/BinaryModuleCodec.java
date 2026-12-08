@@ -48,7 +48,7 @@ import java.util.zip.Inflater;
 public final class BinaryModuleCodec {
 
     public static final byte[] MAGIC = {'W', 'T', 'K', '1'};
-    public static final int FORMAT_VERSION = 2;
+    public static final int FORMAT_VERSION = 3; // BUS_WIDTH uses AUTO target ordinal 3.
     public static final int FLAG_DEFLATE = 0x0001;
 
     // Hard security limits against malformed inputs & decompression bombs

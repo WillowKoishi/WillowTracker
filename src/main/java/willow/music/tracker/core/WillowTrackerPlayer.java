@@ -61,6 +61,9 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     private final float[] trackPeakLevels;
     private volatile int trackScopeWritePos;
     private volatile boolean trackScopesEnabled;
+    private final float[][] busScopeRing;
+    private volatile int busScopeWritePos;
+    private volatile boolean busScopesEnabled;
 
     // Pre-allocated scratch arrays for zero-allocation seek checkpoint replay.
     private final int[] seekActiveTrack;
@@ -105,6 +108,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         this.trackMonoScratch = new float[tracks.size()][config.internalBlockSize()];
         this.trackScopeRing = new float[tracks.size()][TRACK_SCOPE_SIZE];
         this.trackPeakLevels = new float[tracks.size()];
+        this.busScopeRing = new float[module.buses().size()][TRACK_SCOPE_SIZE];
         // ~6 ms smoothing constant evaluated on 32-frame grid for click-free automation transitions
         this.automationSmoothAlpha = 1.0f - (float) Math.exp(-AUTOMATION_GRID_FRAMES / (config.sampleRate() * 0.006));
         for (int i = 0; i < tracks.size(); i++) {
@@ -238,6 +242,19 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
      */
     public void setTrackScopesEnabled(boolean enabled) {
         this.trackScopesEnabled = enabled;
+    }
+
+    public void setBusScopesEnabled(boolean enabled) {
+        this.busScopesEnabled = enabled;
+    }
+
+    public void copyBusWaveform(int busIndex, float[] dst) {
+        float[] ring = busScopeRing[busIndex];
+        int n = Math.min(dst.length, TRACK_SCOPE_SIZE);
+        int start = (busScopeWritePos - n) & (TRACK_SCOPE_SIZE - 1);
+        for (int i = 0; i < n; i++) {
+            dst[i] = ring[(start + i) & (TRACK_SCOPE_SIZE - 1)];
+        }
     }
 
     /** Allocates only on the calling UI thread; audio publishes preallocated primitive words. */
@@ -412,6 +429,24 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
 
         // Process isolated per-bus DSP chains, post-FX bus gain ramps, and master ceiling.
         mixer.mixBusesToOutput(outLeft, outRight, outOffset, frames);
+
+        if (busScopesEnabled) {
+            int wp = busScopeWritePos;
+            int steps = (frames + 3) >> 2;
+            for (int b = 0; b < busScopeRing.length; b++) {
+                BusChannel bus = mixer.busAt(b);
+                float[] left = bus.leftBuffer();
+                float[] right = bus.rightBuffer();
+                float gain = bus.currentGain();
+                float[] ring = busScopeRing[b];
+                int localWp = wp;
+                for (int i = 0; i < frames; i += 4) {
+                    ring[localWp] = (left[i] + right[i]) * 0.5f * gain;
+                    localWp = (localWp + 1) & (TRACK_SCOPE_SIZE - 1);
+                }
+            }
+            busScopeWritePos = (wp + steps) & (TRACK_SCOPE_SIZE - 1);
+        }
 
         // Lock-free zero-allocation per-track waveform capture (decimated 4:1 -> ~10.7 ms crisp oscilloscope window)
         if (captureScopes) {

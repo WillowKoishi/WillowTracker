@@ -15,7 +15,7 @@ import java.util.concurrent.locks.LockSupport;
 public final class JavaSoundRealtimeAdapter implements AutoCloseable {
     public static final int MIN_WRITE_FRAMES = 256;
     public static final int DEFAULT_WRITE_FRAMES = 512;
-    public static final double DEFAULT_TARGET_BUFFER_MS = 40.0;
+    public static final double DEFAULT_TARGET_BUFFER_MS = 32.0;
     public enum Mode { DIRECT, BUFFERED }
 
     public record Settings(int writeFrames, double hardwareBufferMs, int ringCapacityBlocks,
@@ -35,7 +35,7 @@ public final class JavaSoundRealtimeAdapter implements AutoCloseable {
         }
         public static Settings defaults(int frames, double ms) {
             return new Settings(Math.max(256, Math.min(2048, frames)), Math.max(20, Math.min(250, ms)),
-                    8, 4, .5, Mode.BUFFERED);
+                    16, 12, .75, Mode.BUFFERED);
         }
     }
 
@@ -141,11 +141,12 @@ public final class JavaSoundRealtimeAdapter implements AutoCloseable {
 
     private void produce() {
         try {
+            MacAudioQos.raiseCurrentThread();
             while (running && !closing) {
                 byte[] slot = ring.producerBuffer();
                 if (slot == null || ring.size() >= settings.targetFillBlocks()) {
                     long t = System.nanoTime();
-                    LockSupport.parkNanos(this, 200_000L);
+                    LockSupport.park(this);
                     if (settings.timingEnabled()) producerWaitStats.record(System.nanoTime() - t, 0);
                     continue;
                 }
@@ -179,6 +180,7 @@ public final class JavaSoundRealtimeAdapter implements AutoCloseable {
         SourceDataLine device = line;
         boolean wasLow = false;
         try {
+            MacAudioQos.raiseCurrentThread();
             int remainingPrefill = prefillFrames(openBufferBytes, settings.prefillRatio());
             while (running && !closing && remainingPrefill > 0) {
                 if (settings.mode() == Mode.DIRECT) {

@@ -22,6 +22,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MixerAndBusSilenceTest {
 
     @Test
+    void busWaveformsShowOnlyTheirOwnPostGainAudio() {
+        InstrumentDef inst = InstrumentDef.builder("tone").waveform(Waveform.SINE).build();
+        ModuleData mod = ModuleData.builder("Bus scope").ppq(960).bpm(120).lengthTicks(1920)
+                .addBus(BusDef.of(0, "melody"))
+                .addBus(BusDef.of(1, "harmony"))
+                .addInstrument(inst)
+                .addTrack(TrackDef.of(0, "tone", "melody", inst.id(), 2))
+                .addPattern(Pattern.builder("p", 960).addNote(0, 960, 69, .9f).build())
+                .addArrangement(ArrangementEntry.of(0, "p", 0))
+                .build();
+        WillowTrackerPlayer player = new WillowTrackerPlayer(mod, EngineConfig.defaults());
+        player.setBusScopesEnabled(true);
+        float[] left = new float[512];
+        float[] right = new float[512];
+        float[] melody = new float[128];
+        float[] harmony = new float[128];
+
+        player.render(left, right, 0, 512);
+        player.copyBusWaveform(0, melody);
+        player.copyBusWaveform(1, harmony);
+        assertTrue(peak(melody, 0, melody.length) > 0.01f);
+        assertEquals(0.0f, peak(harmony, 0, harmony.length));
+
+        player.setBusGain(0, 0.0f, 0.0f);
+        player.render(left, right, 0, 512);
+        player.copyBusWaveform(0, melody);
+        assertEquals(0.0f, peak(melody, 0, melody.length));
+    }
+
+    @Test
     void allFiveBusesMutedProduceStrictZeroSilenceAndResumeWithoutRestart() {
         ModuleData song = OriginalDemoSong.create(true);
         EngineConfig cfg = EngineConfig.defaults();

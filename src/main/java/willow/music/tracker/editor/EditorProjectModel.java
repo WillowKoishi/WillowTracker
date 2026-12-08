@@ -141,6 +141,10 @@ public final class EditorProjectModel {
             return rawPlayer.copyTrackWaveform(trackIndex, dst);
         }
 
+        void copyBusWaveform(int busIndex, float[] dst) {
+            rawPlayer.copyBusWaveform(busIndex, dst);
+        }
+
         @Override
         public void render(float[] left, float[] right, int offset, int frames) {
             if (frames == 0) {
@@ -255,8 +259,10 @@ public final class EditorProjectModel {
     public enum ScopeMode { OFF, MASTER, TRACKS }
     private ScopeMode scopeMode = ScopeMode.TRACKS;
     private boolean trackScopeViewVisible = true;
+    private boolean busScopeViewVisible = true;
     private boolean performanceEnabled = true;
-    private JavaSoundRealtimeAdapter.Settings realtimeSettings = JavaSoundRealtimeAdapter.Settings.defaults(512, 40);
+    private JavaSoundRealtimeAdapter.Settings realtimeSettings = JavaSoundRealtimeAdapter.Settings.defaults(
+            JavaSoundRealtimeAdapter.DEFAULT_WRITE_FRAMES, JavaSoundRealtimeAdapter.DEFAULT_TARGET_BUFFER_MS);
     private JavaSoundRealtimeAdapter lastAudioAdapter;
     private long intentionalRebuildCount;
     private String playbackError;
@@ -360,8 +366,7 @@ public final class EditorProjectModel {
         this.lengthTicks = m.lengthTicks();
         this.loopEnabled = m.loopEnabled();
         this.loopStartTick = m.loopStartTick();
-        // The editor transport loops the whole song. Old files predate the explicit clean-restart flag.
-        this.resetOnLoop=true;
+        this.resetOnLoop = m.resetOnLoop();
         this.loopEndTick = m.loopEndTick() > 0 ? m.loopEndTick() : m.lengthTicks();
 
         this.buses.clear();
@@ -471,6 +476,7 @@ public final class EditorProjectModel {
         ModuleData snap = toModuleData();
         WillowTrackerPlayer raw = new WillowTrackerPlayer(snap, config);
         raw.setTrackScopesEnabled(scopeMode == ScopeMode.TRACKS && trackScopeViewVisible);
+        raw.setBusScopesEnabled(scopeMode != ScopeMode.OFF && busScopeViewVisible);
         raw.setRenderTimingsEnabled(performanceEnabled);
         if (!playing) {
             raw.pause();
@@ -578,6 +584,15 @@ public final class EditorProjectModel {
         return 0.0f;
     }
 
+    public void copyBusWaveformSnapshot(int busIndex, float[] out) {
+        MeteredPlayerProxy lp = this.livePlayer;
+        if (lp != null && playbackRunning && scopeMode != ScopeMode.OFF && busScopeViewVisible) {
+            lp.copyBusWaveform(busIndex, out);
+        } else {
+            java.util.Arrays.fill(out, 0.0f);
+        }
+    }
+
     public TrackRuntimeStatus trackRuntimeStatus(int trackIndex) {
         MeteredPlayerProxy lp = livePlayer;
         return lp != null ? lp.rawPlayer.trackRuntimeStatus(trackIndex) : TrackRuntimeStatus.decode(0L);
@@ -590,6 +605,10 @@ public final class EditorProjectModel {
         trackScopeViewVisible = visible;
         if (livePlayer != null) livePlayer.rawPlayer.setTrackScopesEnabled(visible && scopeMode == ScopeMode.TRACKS);
     }
+    public void setBusScopeViewVisible(boolean visible) {
+        busScopeViewVisible = visible;
+        if (livePlayer != null) livePlayer.rawPlayer.setBusScopesEnabled(visible && scopeMode != ScopeMode.OFF);
+    }
     public void setMonitoring(ScopeMode mode, boolean performance) {
         scopeMode = java.util.Objects.requireNonNull(mode);
         performanceEnabled = performance;
@@ -597,6 +616,7 @@ public final class EditorProjectModel {
             livePlayer.scopeMode = mode;
             livePlayer.performanceEnabled = performance;
             livePlayer.rawPlayer.setTrackScopesEnabled(mode == ScopeMode.TRACKS && trackScopeViewVisible);
+            livePlayer.rawPlayer.setBusScopesEnabled(mode != ScopeMode.OFF && busScopeViewVisible);
             livePlayer.rawPlayer.setRenderTimingsEnabled(performance);
         }
     }

@@ -3,6 +3,7 @@ package willow.music.tracker.editor;
 import willow.music.tracker.adapter.JavaSoundRealtimeAdapter;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
@@ -36,8 +37,12 @@ final class AudioSettingsDialog {
         JButton effects = new JButton("编辑总线混响 / Phaser / EQ / 效果链");
         effects.addActionListener(e -> BusEffectEditorDialog.show(dialog,model)); options.add(effects);
         JTextArea report = new JTextArea(22,100);
-        report.setEditable(false); report.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
+        report.setEditable(false); report.setFont(RetroTrackerStyle.FONT_MONO_SM);
         report.setText(model.performanceReport());
+        JButton copy = new JButton("一键复制报告");
+        copy.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
+                .setContents(new StringSelection(report.getText()), null));
+        options.add(copy);
         apply.addActionListener(e -> {
             try {
                 model.setMonitoring((EditorProjectModel.ScopeMode) scope.getSelectedItem(), timing.isSelected());
