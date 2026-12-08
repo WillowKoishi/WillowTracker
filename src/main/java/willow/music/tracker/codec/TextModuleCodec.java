@@ -249,6 +249,7 @@ public final class TextModuleCodec {
                         case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(idx);
                         case TRACK_GAIN -> AutomationCurve.trackGain(idx);
                         case BUS_GAIN -> AutomationCurve.busGain(idx);
+                        case BUS_WIDTH -> AutomationCurve.busWidth(idx);
                     };
                 }
                 case "PT" -> curAuto.point(Long.parseLong(tok[1]), Float.parseFloat(tok[2]),

@@ -360,7 +360,8 @@ public final class EditorProjectModel {
         this.lengthTicks = m.lengthTicks();
         this.loopEnabled = m.loopEnabled();
         this.loopStartTick = m.loopStartTick();
-        this.resetOnLoop=m.resetOnLoop();
+        // The editor transport loops the whole song. Old files predate the explicit clean-restart flag.
+        this.resetOnLoop=true;
         this.loopEndTick = m.loopEndTick() > 0 ? m.loopEndTick() : m.lengthTicks();
 
         this.buses.clear();

@@ -16,7 +16,8 @@ public final class AutomationCurve {
     public enum TargetType {
         TRACK_FILTER_CUTOFF_HZ,
         BUS_GAIN,
-        TRACK_GAIN
+        TRACK_GAIN,
+        BUS_WIDTH
     }
 
     public enum Interpolation {
@@ -63,6 +64,7 @@ public final class AutomationCurve {
         return new Builder(TargetType.BUS_GAIN, busIndex);
     }
     public static Builder trackGain(int trackIndex) { return new Builder(TargetType.TRACK_GAIN,trackIndex); }
+    public static Builder busWidth(int busIndex) { return new Builder(TargetType.BUS_WIDTH,busIndex); }
 
     public TargetType targetType() {
         return targetType;

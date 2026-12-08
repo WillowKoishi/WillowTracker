@@ -856,6 +856,7 @@ public final class BinaryModuleCodec {
                 case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(tIdx);
                 case TRACK_GAIN -> AutomationCurve.trackGain(tIdx);
                 case BUS_GAIN -> AutomationCurve.busGain(tIdx);
+                case BUS_WIDTH -> AutomationCurve.busWidth(tIdx);
             };
             long tick = 0L;
             for (int p = 0; p < ptCount; p++) {

@@ -24,6 +24,7 @@ class LoopRestartTest {
                 .addPattern(Pattern.builder("overhang",1920).addNote(300,1200,60,.8f).build())
                 .addArrangement(ArrangementEntry.of(0,"overhang",0))
                 .addAutomation(AutomationCurve.trackGain(0).linear(0,.8f).linear(1920,.6f).build())
+                .addAutomation(AutomationCurve.busWidth(0).linear(0,1).linear(960,.65f).build())
                 .loop(0,960).resetOnLoop(true).build();
     }
 
@@ -57,6 +58,7 @@ class LoopRestartTest {
             assertTrue(copy.resetOnLoop());assertEquals(source.loopEndTick(),copy.loopEndTick());
             assertEquals(source.buses().get(0).effectSpecs(),copy.buses().get(0).effectSpecs());
             assertEquals(AutomationCurve.TargetType.TRACK_GAIN,copy.automations().get(0).targetType());
+            assertEquals(AutomationCurve.TargetType.BUS_WIDTH,copy.automations().get(1).targetType());
             var cfg=EngineConfig.defaults();float[] al=new float[25000],ar=new float[25000],bl=new float[25000],br=new float[25000];
             new WillowTrackerPlayer(source,cfg).render(al,ar,0,al.length);
             new WillowTrackerPlayer(copy,cfg).render(bl,br,0,bl.length);

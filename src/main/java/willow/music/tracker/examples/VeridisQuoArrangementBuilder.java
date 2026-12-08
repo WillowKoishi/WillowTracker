@@ -93,9 +93,9 @@ public final class VeridisQuoArrangementBuilder {
                 .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 1.10f, -0.13f, 4))
                 .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.96f, 0.16f, 4))
                 .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2))
-                .addTrack(new TrackDef(10,"扫频中心 Mid",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.25f,0,1))
-                .addTrack(new TrackDef(11,"扫频空间 Left",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.20f,-1,1))
-                .addTrack(new TrackDef(12,"扫频空间 Right",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.32f,1,1));
+                .addTrack(new TrackDef(10,"扫频中心 Mid",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.18f,0,1))
+                .addTrack(new TrackDef(11,"扫频空间 Left",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.144f,-1,1))
+                .addTrack(new TrackDef(12,"扫频空间 Right",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.2304f,1,1));
 
         // Patterns
         mb.addPattern(buildFluteLeadA())
@@ -183,6 +183,11 @@ public final class VeridisQuoArrangementBuilder {
             padFade.linear(padStart+Math.round(i/12.0*4.5*BPM/60*PPQ),(float)(.84*u*u*(3-2*u)));
         }
         mb.addAutomation(padFade.build());
+        // The sparse intro is spacious; once drums enter, keep the lead closer to centre
+        // while harmony and the moving sweep retain their wider, more distant reflections.
+        mb.addAutomation(AutomationCurve.busWidth(0)
+                .linear(0,1).linear(Math.round(20.0*BPM/60*PPQ),1)
+                .linear(16*BAR_TICKS,.65f).linear(152*BAR_TICKS,.65f).build());
 
         // ---- Cross-Pattern Automation Curves ----
 
