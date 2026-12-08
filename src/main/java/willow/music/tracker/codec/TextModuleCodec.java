@@ -42,6 +42,7 @@ public final class TextModuleCodec {
         sb.append("LENGTH ").append(m.lengthTicks()).append('\n');
         if (m.loopEnabled()) {
             sb.append("LOOP ").append(m.loopStartTick()).append(' ').append(m.loopEndTick()).append('\n');
+            if(m.resetOnLoop())sb.append("LOOP_RESET true\n");
         }
         for (TempoMap.TempoChange tc : m.tempoMap().changes()) {
             sb.append(String.format(Locale.ROOT, "TEMPO %d %.6f%n", tc.tick(), tc.bpm()));
@@ -92,6 +93,7 @@ public final class TextModuleCodec {
         int ppq = 960;
         long lengthTicks = 0L;
         boolean loop = false;
+        boolean resetOnLoop=false;
         long loopStart = 0L;
         long loopEnd = 0L;
 
@@ -126,6 +128,7 @@ public final class TextModuleCodec {
                     loopStart = Long.parseLong(tok[1]);
                     loopEnd = Long.parseLong(tok[2]);
                 }
+                case "LOOP_RESET" -> resetOnLoop=Boolean.parseBoolean(tok[1]);
                 case "TEMPO" -> tempos.add(new TempoMap.TempoChange(Long.parseLong(tok[1]), Double.parseDouble(tok[2])));
                 case "BUS" -> buses.add(BusDef.of(Integer.parseInt(tok[1]), unescape(tok[2]), Float.parseFloat(tok[3])));
                 case "BUS_FX" -> {
@@ -263,6 +266,7 @@ public final class TextModuleCodec {
                 .tempoMap(tempos.isEmpty() ? TempoMap.constant(120.0) : TempoMap.of(tempos))
                 .lengthTicks(lengthTicks);
         if (loop) mb.loop(loopStart, loopEnd);
+        mb.resetOnLoop(resetOnLoop);
         for (int index : busEffects.keySet()) if (index < 0 || index >= buses.size()) throw new IllegalArgumentException("Invalid effect bus index");
         for (BusDef b : buses) mb.addBus(BusDef.withEffects(b.index(),b.name(),b.initialGain(),busEffects.getOrDefault(b.index(),List.of())));
         for (InstrumentDef i : instruments) mb.addInstrument(i);

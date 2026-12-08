@@ -25,6 +25,8 @@ final class BusEffectEditorDialog {
             case REVERB -> "衰减秒数 / 阻尼 0.05..0.9 / 湿度 0..1";
             case PHASER -> "级数4/6/8 / 速率 Hz / 最低 Hz / 最高 Hz / 反馈 / 湿度 / 相位";
             case SATURATION -> "驱动 / 湿度 / 二倍过采样 0或1";
+            case BALANCE -> "左右能量平衡 -0.95..0.95（正值偏右）";
+            case ROOM -> "衰减 s / 阻尼 / 湿度 / 预延迟 ms / 早反射 / 房间尺度 / 立体声扩散";
         });
         kind.addActionListener(e -> describe.run()); describe.run();
         list.addListSelectionListener(e -> {

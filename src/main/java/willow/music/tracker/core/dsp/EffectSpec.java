@@ -7,7 +7,7 @@ import java.util.Objects;
 /** Editable, serializable load-time description; every bus creates its own DSP instances. */
 public final class EffectSpec {
     public enum Kind {
-        HPF(1), LPF(1), PEAK(3), CHORUS(5), BPM_DELAY(7), REVERB(3), PHASER(7), SATURATION(3);
+        HPF(1), LPF(1), PEAK(3), CHORUS(5), BPM_DELAY(7), REVERB(3), PHASER(7), SATURATION(3), BALANCE(1), ROOM(7);
         private final int parameters;
         Kind(int parameters) { this.parameters = parameters; }
         public int parameterCount() { return parameters; }
@@ -38,6 +38,8 @@ public final class EffectSpec {
             case REVERB -> new FdnReverbEffect(f(0),f(1),f(2));
             case PHASER -> new PhaserEffect((int) parameters[0],f(1),f(2),f(3),f(4),f(5),parameters[6]);
             case SATURATION -> new SaturationEffect(f(0),f(1),parameters[2] != 0);
+            case BALANCE -> new StereoBalanceEffect(f(0));
+            case ROOM -> new RoomReverbEffect(f(0),f(1),f(2),f(3),f(4),f(5),f(6));
         };
     }
     public EffectSpec withTempo(double bpm) {

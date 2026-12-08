@@ -188,6 +188,15 @@ public final class InstrumentEditorPanel extends JPanel {
         globalPanel.add(labeledRow("颤音深度 (音分)：", vibDepthSlider, "cents"));
         globalPanel.add(labeledRow("颤音延迟启动：", vibDelaySlider, "ms"));
         globalPanel.add(labeledRow("气息噪声比例：", breathSlider, "‰"));
+        StringBuilder connections = new StringBuilder();
+        for (int s=0;s<6;s++) for(int d=0;d<6;d++) if(fm.modDepthRad(s,d)>0) {
+            if(!connections.isEmpty()) connections.append(';');
+            connections.append(s+1).append('>').append(d+1).append(':').append(fm.modDepthRad(s,d));
+        }
+        javax.swing.JTextField routing = new javax.swing.JTextField(connections.toString());
+        routing.setMaximumSize(new Dimension(Integer.MAX_VALUE,28));
+        globalPanel.add(new JLabel("调制连接：源>目标:弧度；例如 2>1:0.48;4>3:0.62"));
+        globalPanel.add(routing);
         topRow.add(globalPanel, BorderLayout.CENTER);
         root.add(topRow, BorderLayout.NORTH);
 
@@ -202,6 +211,7 @@ public final class InstrumentEditorPanel extends JPanel {
         JSlider[] opDecay = new JSlider[6];
         JSlider[] opRelease = new JSlider[6];
         JSlider[] opFeedback = new JSlider[6];
+        JSlider[] opCarrier = new JSlider[6];
 
         for (int i = 0; i < 6; i++) {
             FmOperatorDef op = fm.operator(i);
@@ -222,6 +232,7 @@ public final class InstrumentEditorPanel extends JPanel {
             opDecay[i] = slider(10, 1000, Math.min(1000, Math.round(op.envelope().timeMs(1))));
             opRelease[i] = slider(10, 1000, Math.min(1000, Math.round(op.envelope().timeMs(3))));
             opFeedback[i] = slider(0, 200, Math.min(200, Math.round(op.feedbackIndexRad() * 100)));
+            opCarrier[i] = slider(0,200,Math.round(fm.carrierGain(i)*100));
 
             card.add(labeledRow("频率比(×0.1)：", opRatio[i], ""));
             card.add(labeledRow("输出电平(%)：", opLevel[i], "%"));
@@ -229,6 +240,7 @@ public final class InstrumentEditorPanel extends JPanel {
             card.add(labeledRow("衰减 Decay：", opDecay[i], "ms"));
             card.add(labeledRow("释音 Release：", opRelease[i], "ms"));
             card.add(labeledRow("自反馈(×0.01)：", opFeedback[i], "rad"));
+            card.add(labeledRow("载波输出(%)：",opCarrier[i],"%"));
             opsGrid.add(card);
         }
         root.add(opsGrid, BorderLayout.CENTER);
@@ -238,6 +250,7 @@ public final class InstrumentEditorPanel extends JPanel {
         footer.setBackground(EditorTheme.BG_PANEL);
         JButton applyBtn = EditorTheme.styledButton("应用 FM 音色修改并实时生效", EditorTheme.ACCENT_CYAN);
         applyBtn.addActionListener(e -> {
+            try {
             FmPatchDef.Builder fb = FmPatchDef.builder()
                     .algorithmHint(fm.algorithmHint())
                     .vibrato(new LfoParams(
@@ -271,13 +284,13 @@ public final class InstrumentEditorPanel extends JPanel {
                         .envelope(newEnv)
                         .build();
                 fb.operator(i, updatedOp);
-                fb.carrier(i, fm.carrierGain(i));
+                fb.carrier(i, opCarrier[i].getValue()/100f);
             }
-            for (int s = 0; s < 6; s++) {
-                for (int d = 0; d < 6; d++) {
-                    float depth = fm.modDepthRad(s, d);
-                    if (depth > 0.0f) fb.connect(s, d, depth);
-                }
+            for (String edge : routing.getText().split(";")) {
+                if(edge.isBlank())continue;
+                String[] pieces=edge.trim().split("[>:]");
+                if(pieces.length!=3)throw new IllegalArgumentException("连接格式：2>1:0.48;4>3:0.62");
+                fb.connect(Integer.parseInt(pieces[0].trim())-1,Integer.parseInt(pieces[1].trim())-1,Float.parseFloat(pieces[2].trim()));
             }
             InstrumentDef updatedInst = InstrumentDef.builder(inst.id())
                     .name(inst.name())
@@ -290,6 +303,9 @@ public final class InstrumentEditorPanel extends JPanel {
                     .chokeGroup(inst.chokeGroup())
                     .build();
             model.putInstrument(updatedInst);
+            } catch(RuntimeException ex) {
+                javax.swing.JOptionPane.showMessageDialog(this,ex.getMessage(),"FM 参数无效",javax.swing.JOptionPane.ERROR_MESSAGE);
+            }
         });
         footer.add(applyBtn);
         root.add(footer, BorderLayout.SOUTH);

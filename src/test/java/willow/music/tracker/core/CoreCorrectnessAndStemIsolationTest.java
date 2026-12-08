@@ -115,7 +115,7 @@ class CoreCorrectnessAndStemIsolationTest {
         ModuleData mod = VeridisQuoArrangementBuilder.buildFullArrangement(sr, cfg.masterSeed(), false);
 
         assertEquals(152L * VeridisQuoArrangementBuilder.BAR_TICKS, mod.lengthTicks());
-        assertEquals(11, mod.tracks().size());
+        assertEquals(13, mod.tracks().size());
         assertEquals("vq_continuous_sweep",mod.tracks().get(10).instrumentId());
         assertEquals(5, mod.buses().size());
 

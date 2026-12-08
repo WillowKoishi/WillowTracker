@@ -324,10 +324,24 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         int remaining = frames;
         int outPos = offset;
         while (remaining > 0) {
+            if(timeline.loopEnabled() && currentSampleFrame>=nextLoopBoundaryFrame) advanceLoopIteration();
             int chunk = Math.min(remaining, maxBlock);
+            if(timeline.loopEnabled()) chunk=(int)Math.min(chunk,nextLoopBoundaryFrame-currentSampleFrame);
+            long chunkStart=currentSampleFrame;
+            long boundary=nextLoopBoundaryFrame,origin=currentLoopOriginFrame;
             boolean timed = renderTimingsEnabled;
             long startedNs = timed ? System.nanoTime() : 0;
             renderInternalBlock(left, right, outPos, chunk);
+            if(module.resetOnLoop() && timeline.loopEnabled()) {
+                int fade=Math.max(2,(int)Math.round(config.sampleRate()*.006));
+                for(int i=0;i<chunk;i++) {
+                    long frame=chunkStart+i;
+                    float gain=1;
+                    if(boundary-frame<fade) gain=Math.max(0,(boundary-frame-1)/(float)(fade-1));
+                    if(loopIteration>0 && frame-origin<fade) gain*=Math.max(0,(frame-origin)/(float)(fade-1));
+                    left[outPos+i]*=gain;right[outPos+i]*=gain;
+                }
+            }
             if (timed) blockTimings.record(System.nanoTime() - startedNs, chunk * 1_000_000_000L / config.sampleRate());
             outPos += chunk;
             remaining -= chunk;
@@ -485,12 +499,17 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     }
 
     private void advanceLoopIteration() {
-        // Loop wrap deliberately preserves LFO, voice tails, and per-bus DSP states (ADR-003).
+        // Musical pattern loops preserve tails; whole-song restart can explicitly clear voices and DSP.
         loopIteration++;
         currentLoopOriginFrame = nextLoopBoundaryFrame;
         nextLoopBoundaryFrame = Math.round(
                 timeline.exactLoopEndFrame() + loopIteration * timeline.exactLoopLengthFrames());
         eventCursor = timeline.loopStartEventIndex();
+        if(module.resetOnLoop()) {
+            voicePool.reset();mixer.resetEffects();Arrays.fill(trackLastCommands,0);
+            eventDispatchOrdinal=eventCursor;
+            updateAutomationAtCurrentFrame(true);
+        }
     }
 
     private long computeSongFrameForTick(long absoluteFrame) {

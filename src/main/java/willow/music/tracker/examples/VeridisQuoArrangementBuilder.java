@@ -60,7 +60,9 @@ public final class VeridisQuoArrangementBuilder {
                 .bpm(BPM)
                 .lengthTicks(totalTicks);
         if (loopEnabled) {
-            mb.loop(0L, totalTicks);
+            // Include the natural ending before a clean whole-song restart. Pattern loops keep their default tails.
+            long fullPlaybackTicks=Math.round(345.1866666667*BPM/60*PPQ);
+            mb.loop(0L, fullPlaybackTicks).resetOnLoop(true);
         }
 
         for (BusDef bus : VeridisQuoBusConfig.fiveIsolatedBuses(BPM)) {
@@ -91,7 +93,9 @@ public final class VeridisQuoArrangementBuilder {
                 .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 1.10f, -0.13f, 4))
                 .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.96f, 0.16f, 4))
                 .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2))
-                .addTrack(new TrackDef(10,"连续共振扫频 Sweep",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.4f,0,1));
+                .addTrack(new TrackDef(10,"扫频中心 Mid",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.25f,0,1))
+                .addTrack(new TrackDef(11,"扫频空间 Left",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.20f,-1,1))
+                .addTrack(new TrackDef(12,"扫频空间 Right",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.32f,1,1));
 
         // Patterns
         mb.addPattern(buildFluteLeadA())
@@ -167,7 +171,18 @@ public final class VeridisQuoArrangementBuilder {
         long sweepLength=totalTicks-sweepStart;
         mb.addPattern(Pattern.builder("continuous_sweep",sweepLength).addNote(0,sweepLength-120,60,.85f).build());
         mb.addArrangement(ArrangementEntry.of(10,"continuous_sweep",sweepStart));
-        ContinuousSweepPreset.addAutomation(mb,10,PPQ,BPM);
+        mb.addArrangement(ArrangementEntry.of(11,"continuous_sweep",sweepStart));
+        mb.addArrangement(ArrangementEntry.of(12,"continuous_sweep",sweepStart));
+        ContinuousSweepPreset.addAutomation(mb,10,PPQ,BPM,0);
+        ContinuousSweepPreset.addAutomation(mb,11,PPQ,BPM,1);
+        ContinuousSweepPreset.addAutomation(mb,12,PPQ,BPM,2);
+        long padStart=LEAD_IN_TICKS+56*BAR_TICKS;
+        var padFade=AutomationCurve.trackGain(4);
+        for(int i=0;i<=12;i++) {
+            double u=i/12.0;
+            padFade.linear(padStart+Math.round(i/12.0*4.5*BPM/60*PPQ),(float)(.84*u*u*(3-2*u)));
+        }
+        mb.addAutomation(padFade.build());
 
         // ---- Cross-Pattern Automation Curves ----
 

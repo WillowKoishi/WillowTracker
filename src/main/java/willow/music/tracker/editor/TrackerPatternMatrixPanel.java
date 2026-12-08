@@ -120,6 +120,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             public void mousePressed(MouseEvent e) {
                 requestFocusInWindow();
                 int mx = e.getX();
+                if (mx < ROW_NUM_W) return;
                 int my = e.getY();
                 if (my >= getHeight() - COMMAND_H) return;
                 int trackCount = model.tracks().size();
@@ -717,7 +718,8 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             int x = ROW_NUM_W + ch * COL_W - scrollX;
             if (x + COL_W < ROW_NUM_W || x >= w) continue;
             Graphics2D footer = (Graphics2D) g2.create();
-            footer.clipRect(Math.max(ROW_NUM_W, x + 1), gridBottom, COL_W - 2, COMMAND_H);
+            int footerLeft=Math.max(ROW_NUM_W,x+1);
+            footer.clipRect(footerLeft,gridBottom,Math.max(0,Math.min(w,x+COL_W-1)-footerLeft),COMMAND_H);
             TrackRuntimeStatus st = model.trackRuntimeStatus(ch);
             Color color = RetroTrackerStyle.busColor(tracks.get(ch).busName());
             footer.setColor(color);
@@ -736,7 +738,7 @@ public final class TrackerPatternMatrixPanel extends JPanel {
             footer.drawString("复音 " + st.activeVoices() + " 释 " + st.releasingVoices()
                     + " 力 " + st.velocityPercent(), x + 7, gridBottom + 66);
             footer.setColor(RetroTrackerStyle.TEXT_DIM);
-            footer.drawString(st.cutoffHz() > 0 ? "滤波 " + st.cutoffHz() + " Hz" : "独立 FM 包络", x + 7, gridBottom + 82);
+            footer.drawString(st.cutoffHz() > 0 ? "目标 " + st.cutoffHz() + " Hz" : "合成 / 包络", x + 7, gridBottom + 82);
             footer.dispose();
         }
         g2.dispose();

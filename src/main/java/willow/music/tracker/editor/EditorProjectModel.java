@@ -82,6 +82,7 @@ public final class EditorProjectModel {
             TempoMap tempoMap,
             long lengthTicks,
             long loopEndTick,
+            boolean resetOnLoop,
             List<BusDef> buses,
             List<TrackDef> tracks,
             Map<String, InstrumentDef> instruments,
@@ -247,6 +248,7 @@ public final class EditorProjectModel {
     private boolean loopEnabled;
     private long loopStartTick;
     private long loopEndTick;
+    private boolean resetOnLoop;
     private long lengthTicks;
     private int realtimeWriteFrames = JavaSoundRealtimeAdapter.DEFAULT_WRITE_FRAMES;
     private double realtimeTargetBufferMs = JavaSoundRealtimeAdapter.DEFAULT_TARGET_BUFFER_MS;
@@ -358,6 +360,7 @@ public final class EditorProjectModel {
         this.lengthTicks = m.lengthTicks();
         this.loopEnabled = m.loopEnabled();
         this.loopStartTick = m.loopStartTick();
+        this.resetOnLoop=m.resetOnLoop();
         this.loopEndTick = m.loopEndTick() > 0 ? m.loopEndTick() : m.lengthTicks();
 
         this.buses.clear();
@@ -390,7 +393,7 @@ public final class EditorProjectModel {
                 .tempoMap(tempoMap != null ? tempoMap : TempoMap.constant(bpm))
                 .lengthTicks(Math.max(ppq * 4L, lengthTicks));
         if (loopEnabled && loopEndTick > loopStartTick) {
-            mb.loop(loopStartTick, loopEndTick);
+            mb.loop(loopStartTick, loopEndTick).resetOnLoop(resetOnLoop);
         }
         for (int i = 0; i < buses.size(); i++) {
             BusDef b = buses.get(i);
@@ -732,7 +735,7 @@ public final class EditorProjectModel {
 
     private ProjectSnapshot captureSnapshot() {
         return new ProjectSnapshot(
-                bpm, tempoMap, lengthTicks, loopEndTick,
+                bpm, tempoMap, lengthTicks, loopEndTick,resetOnLoop,
                 List.copyOf(buses),
                 List.copyOf(tracks),
                 new LinkedHashMap<>(instruments),
@@ -754,6 +757,7 @@ public final class EditorProjectModel {
         this.tempoMap = snap.tempoMap();
         this.lengthTicks = snap.lengthTicks();
         this.loopEndTick = snap.loopEndTick();
+        this.resetOnLoop=snap.resetOnLoop();
         this.buses.clear(); this.buses.addAll(snap.buses());
         this.tracks.clear();
         this.tracks.addAll(snap.tracks());

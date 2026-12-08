@@ -223,7 +223,7 @@ public final class BinaryModuleCodec {
                 .tempoMap(head.tempoMap)
                 .lengthTicks(head.lengthTicks);
         if (head.loopEnabled) {
-            mb.loop(head.loopStartTick, head.loopEndTick);
+            mb.loop(head.loopStartTick, head.loopEndTick).resetOnLoop(head.resetOnLoop);
         }
         for (BusDef bus : bt.buses) mb.addBus(bus);
         for (InstrumentDef inst : instruments) mb.addInstrument(inst);
@@ -263,7 +263,7 @@ public final class BinaryModuleCodec {
 
     private record HeadData(
             String title, int ppq, long lengthTicks,
-            boolean loopEnabled, long loopStartTick, long loopEndTick, TempoMap tempoMap) {
+            boolean loopEnabled, long loopStartTick, long loopEndTick, TempoMap tempoMap, boolean resetOnLoop) {
     }
 
     private static byte[] encodeHead(ModuleData m) throws IOException {
@@ -284,6 +284,7 @@ public final class BinaryModuleCodec {
             prevTick = tc.tick();
             out.writeDouble(tc.bpm());
         }
+        out.writeBoolean(m.resetOnLoop());
         return baos.toByteArray();
     }
 
@@ -304,7 +305,8 @@ public final class BinaryModuleCodec {
             double bpm = in.readDouble();
             changes.add(new TempoMap.TempoChange(tick, bpm));
         }
-        return new HeadData(title, ppq, lengthTicks, loopEnabled, loopStart, loopEnd, TempoMap.of(changes));
+        boolean resetOnLoop=in.available()>0 && in.readBoolean();
+        return new HeadData(title, ppq, lengthTicks, loopEnabled, loopStart, loopEnd, TempoMap.of(changes),resetOnLoop);
     }
 
     // ---- BUSS (Buses + Tracks) ----
