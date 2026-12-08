@@ -38,6 +38,7 @@ tasks.test {
 tasks.jar {
     manifest {
         attributes(
+            "Main-Class" to "willow.music.tracker.editor.WillowTrackerEditorMain",
             "Implementation-Title" to "WillowTracker Engine",
             "Implementation-Version" to project.version,
             "Implementation-Vendor" to "WillowKoishi (https://github.com/WillowKoishi/)"
