@@ -9,6 +9,7 @@ import willow.music.tracker.core.sequencer.TrackDef;
 import willow.music.tracker.presets.ProceduralPercussion;
 import willow.music.tracker.presets.VeridisQuoBusConfig;
 import willow.music.tracker.presets.VeridisQuoPresets;
+import willow.music.tracker.presets.ContinuousSweepPreset;
 
 /**
  * Full 152-bar (107 BPM, D minor, ~5:42) faithful procedural arrangement of Veridis Quo (v3),
@@ -76,7 +77,8 @@ public final class VeridisQuoArrangementBuilder {
                 .addInstrument(ProceduralPercussion.snare(sampleRate, seed))
                 .addInstrument(VeridisQuoPresets.closedHat())
                 .addInstrument(VeridisQuoPresets.openHat())
-                .addInstrument(ProceduralPercussion.auxTransition(sampleRate, seed));
+                .addInstrument(ProceduralPercussion.auxTransition(sampleRate, seed))
+                .addInstrument(ContinuousSweepPreset.instrument());
 
         // 10 Tracks mapped across 5 isolated buses — natural analog headroom (~-15.2 dBFS RMS, cohesive stereo)
         mb.addTrack(VeridisQuoPresets.track(0))
@@ -88,7 +90,8 @@ public final class VeridisQuoArrangementBuilder {
                 .addTrack(new TrackDef(6, "温暖军鼓 Snare", VeridisQuoBusConfig.BUS_RHYTHM, "vq_snare", 1.08f, 0.07f, 4))
                 .addTrack(new TrackDef(7, "闭合踩镲 Closed Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_closed_hat", 1.10f, -0.13f, 4))
                 .addTrack(new TrackDef(8, "开放踩镲 Open Hat", VeridisQuoBusConfig.BUS_RHYTHM, "vq_open_hat", 0.96f, 0.16f, 4))
-                .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2));
+                .addTrack(new TrackDef(9, "滤波扫频过渡 Aux", VeridisQuoBusConfig.BUS_MODULATION, "vq_aux_transition", 0.12f, 0.0f, 2))
+                .addTrack(new TrackDef(10,"连续共振扫频 Sweep",VeridisQuoBusConfig.BUS_MODULATION,ContinuousSweepPreset.ID,.4f,0,1));
 
         // Patterns
         mb.addPattern(buildFluteLeadA())
@@ -159,6 +162,12 @@ public final class VeridisQuoArrangementBuilder {
         mb.addArrangement(phrase(9, "aux_riser", 23 * BAR_TICKS, 1));    // into Bar 24
         mb.addArrangement(phrase(9, "aux_riser", 87 * BAR_TICKS, 1));    // into Bar 88
         mb.addArrangement(phrase(9, "aux_riser", 119 * BAR_TICKS, 1));   // into Bar 120 drop
+
+        long sweepStart=Math.round(ContinuousSweepPreset.START_SECONDS*BPM/60*PPQ);
+        long sweepLength=totalTicks-sweepStart;
+        mb.addPattern(Pattern.builder("continuous_sweep",sweepLength).addNote(0,sweepLength-120,60,.85f).build());
+        mb.addArrangement(ArrangementEntry.of(10,"continuous_sweep",sweepStart));
+        ContinuousSweepPreset.addAutomation(mb,10,PPQ,BPM);
 
         // ---- Cross-Pattern Automation Curves ----
 

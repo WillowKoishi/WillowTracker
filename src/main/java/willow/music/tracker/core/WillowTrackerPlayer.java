@@ -44,6 +44,7 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
     private final InstrumentDef[] trackInstruments;
     private final int[] trackPolyphonyLimits;
     private final float[] trackCutoffOverrideHz;
+    private final float[] trackGainAutomation;
     private final boolean[] trackHasCutoffAutomation;
     private final float automationSmoothAlpha;
     private final int[] trackLastCommands;
@@ -94,6 +95,8 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
         this.trackInstruments = new InstrumentDef[tracks.size()];
         this.trackPolyphonyLimits = new int[tracks.size()];
         this.trackCutoffOverrideHz = new float[tracks.size()];
+        this.trackGainAutomation = new float[tracks.size()];
+        Arrays.fill(trackGainAutomation,1f);
         this.trackHasCutoffAutomation = new boolean[tracks.size()];
         this.trackLastCommands = new int[tracks.size()];
         this.trackActiveCounts = new int[tracks.size()];
@@ -445,8 +448,8 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                         captureScopes ? trackMonoScratch[trackIdx] : null,
                         subOffset,
                         subFrames,
-                        mixer.trackLeftGain(trackIdx),
-                        mixer.trackRightGain(trackIdx),
+                        mixer.trackLeftGain(trackIdx) * trackGainAutomation[trackIdx],
+                        mixer.trackRightGain(trackIdx) * trackGainAutomation[trackIdx],
                         trackHasCutoffAutomation[trackIdx] ? trackCutoffOverrideHz[trackIdx] : 0.0f,
                         sr);
             }
@@ -573,6 +576,9 @@ public final class WillowTrackerPlayer implements TrackerPlayer {
                 } else {
                     trackCutoffOverrideHz[idx] += automationSmoothAlpha * (target - trackCutoffOverrideHz[idx]);
                 }
+            } else if (automation.targetType(lane) == AutomationCurve.TargetType.TRACK_GAIN) {
+                trackGainAutomation[idx] = snapImmediate ? target
+                        : trackGainAutomation[idx] + automationSmoothAlpha * (target - trackGainAutomation[idx]);
             } else if (automation.targetType(lane) == AutomationCurve.TargetType.BUS_GAIN) {
                 mixer.busAt(idx).setAutomationGain(target, snapImmediate ? 0.0f : 6.0f);
             }

@@ -23,6 +23,7 @@ public final class RealtimeStabilityMain {
         double ms = args.length > 5 ? Double.parseDouble(args[5]) : 40;
         int voices = args.length > 6 ? Integer.parseInt(args[6]) : 0;
         boolean scopes = args.length > 7 && Boolean.parseBoolean(args[7]);
+        int targetBlocks = args.length > 8 ? Integer.parseInt(args[8]) : 4;
         EngineConfig cfg = EngineConfig.builder().sampleRate(sr).build();
         ModuleData mod;
         if (voices == 0) mod = VeridisQuoArrangementBuilder.buildFullArrangement(sr, cfg.masterSeed(), true);
@@ -39,7 +40,7 @@ public final class RealtimeStabilityMain {
         raw.setTrackScopesEnabled(scopes);
         raw.setRenderTimingsEnabled(true);
         TrackerPlayer quiet = new QuietPlayer(raw);
-        var adapter = new JavaSoundRealtimeAdapter(quiet, new JavaSoundRealtimeAdapter.Settings(frames, ms, 8, 2, .5, mode));
+        var adapter = new JavaSoundRealtimeAdapter(quiet, new JavaSoundRealtimeAdapter.Settings(frames, ms, 8, targetBlocks, .5, mode));
         Files.createDirectories(output.toAbsolutePath().getParent());
         long start = System.nanoTime();
         try (PrintWriter report = new PrintWriter(Files.newBufferedWriter(output))) {
@@ -47,7 +48,7 @@ public final class RealtimeStabilityMain {
                     + ";jvm=" + System.getProperty("java.runtime.version") + ";cpu=" + System.getenv("PROCESSOR_IDENTIFIER"));
             for (var mixer : AudioSystem.getMixerInfo()) report.println("# device=" + mixer);
             report.println("# sampleRate=" + sr + ";mode=" + mode + ";frames=" + frames + ";targetMs=" + ms
-                    + ";voices=" + voices + ";trackScopes=" + scopes + ";output=silent host PCM;window=8192 samples");
+                    + ";voices=" + voices + ";targetBlocks=" + targetBlocks + ";trackScopes=" + scopes + ";output=silent host PCM;window=8192 samples");
             report.println("seconds,voices,coreP50ms,coreP95ms,coreP99ms,coreMaxms,adapterP99ms,adapterMaxms,encodeP99ms,writeP99ms,cycleP99ms,producerWaitP99ms,consumerWaitP99ms,ringUnderflow,unexpectedStop,lowWaterAlerts,minHardwarePct,ringMs,queuedMs,prefillFrames,coreMisses,adapterMisses");
             adapter.start();
             for (int elapsed = 0; elapsed < seconds; elapsed++) {

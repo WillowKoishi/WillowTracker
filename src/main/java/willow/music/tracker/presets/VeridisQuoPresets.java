@@ -68,4 +68,5 @@ public final class VeridisQuoPresets {
     public static TrackDef track(int index) {
         return BANK.tracks().get(index);
     }
+    public static java.util.List<willow.music.tracker.core.sequencer.BusDef> busPresets() { return BANK.buses(); }
 }

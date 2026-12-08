@@ -48,7 +48,7 @@ import java.util.zip.Inflater;
 public final class BinaryModuleCodec {
 
     public static final byte[] MAGIC = {'W', 'T', 'K', '1'};
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
     public static final int FLAG_DEFLATE = 0x0001;
 
     // Hard security limits against malformed inputs & decompression bombs
@@ -152,7 +152,7 @@ public final class BinaryModuleCodec {
         }
         DataInputStream headerIn = new DataInputStream(new ByteArrayInputStream(bytes, 4, bytes.length - 4));
         int version = headerIn.readUnsignedShort();
-        if (version != FORMAT_VERSION) {
+        if (version < 1 || version > FORMAT_VERSION) {
             throw new IllegalArgumentException("Unsupported WTK format version: " + version);
         }
         int flags = headerIn.readUnsignedShort();
@@ -850,9 +850,11 @@ public final class BinaryModuleCodec {
             int tIdx = (int) readVarLongBounded(in, 0, 255, "automationTargetIndex");
             int ptCount = (int) readVarLongBounded(in, 1, MAX_POINTS_PER_AUTOMATION, "automationPoints");
 
-            AutomationCurve.Builder cb = (tt == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ)
-                    ? AutomationCurve.trackFilterCutoff(tIdx)
-                    : AutomationCurve.busGain(tIdx);
+            AutomationCurve.Builder cb = switch(tt) {
+                case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(tIdx);
+                case TRACK_GAIN -> AutomationCurve.trackGain(tIdx);
+                case BUS_GAIN -> AutomationCurve.busGain(tIdx);
+            };
             long tick = 0L;
             for (int p = 0; p < ptCount; p++) {
                 tick += readVarLongBounded(in, 0, Long.MAX_VALUE / 4, "autoDeltaTick");

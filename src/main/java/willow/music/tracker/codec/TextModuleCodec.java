@@ -242,9 +242,11 @@ public final class TextModuleCodec {
                 case "AUTO" -> {
                     AutomationCurve.TargetType tt = AutomationCurve.TargetType.valueOf(tok[1]);
                     int idx = Integer.parseInt(tok[2]);
-                    curAuto = (tt == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ)
-                            ? AutomationCurve.trackFilterCutoff(idx)
-                            : AutomationCurve.busGain(idx);
+                    curAuto = switch(tt) {
+                        case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(idx);
+                        case TRACK_GAIN -> AutomationCurve.trackGain(idx);
+                        case BUS_GAIN -> AutomationCurve.busGain(idx);
+                    };
                 }
                 case "PT" -> curAuto.point(Long.parseLong(tok[1]), Float.parseFloat(tok[2]),
                         AutomationCurve.Interpolation.valueOf(tok[3]));

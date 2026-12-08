@@ -71,6 +71,11 @@ public final class VeridisQuoBusConfig {
         ));
 
         List<BusDef> result = List.of(melody,harmony,bass,modulation,rhythm);
+        List<BusDef> saved = VeridisQuoPresets.busPresets();
+        if (saved.size()==5 && saved.stream().allMatch(b -> !b.effectSpecs().isEmpty())) {
+            result = saved.stream().map(b -> BusDef.withEffects(b.index(),b.name(),b.initialGain(),
+                    b.effectSpecs().stream().map(s -> s.withTempo(bpm)).toList())).toList();
+        }
         String override = System.getProperty("willow.busConfig");
         if (override == null || override.isBlank()) return result;
         try {

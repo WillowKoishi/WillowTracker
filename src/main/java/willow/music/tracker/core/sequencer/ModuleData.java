@@ -76,7 +76,7 @@ public final class ModuleData {
 
         // Validate automation targets
         for (AutomationCurve curve : automations) {
-            if (curve.targetType() == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ
+            if (curve.targetType() != AutomationCurve.TargetType.BUS_GAIN
                     && curve.targetIndex() >= tracks.size()) {
                 throw new IllegalArgumentException("Automation references invalid trackIndex: " + curve.targetIndex());
             }

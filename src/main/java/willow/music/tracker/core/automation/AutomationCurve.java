@@ -15,7 +15,8 @@ public final class AutomationCurve {
 
     public enum TargetType {
         TRACK_FILTER_CUTOFF_HZ,
-        BUS_GAIN
+        BUS_GAIN,
+        TRACK_GAIN
     }
 
     public enum Interpolation {
@@ -47,7 +48,7 @@ public final class AutomationCurve {
         for (Point p : sorted) {
             if (targetType == TargetType.TRACK_FILTER_CUTOFF_HZ) {
                 ParamValidation.requireFiniteInRange("cutoffHz", p.value(), 20.0f, 20_000.0f);
-            } else if (targetType == TargetType.BUS_GAIN) {
+            } else {
                 ParamValidation.requireFiniteInRange("busGain", p.value(), 0.0f, 2.0f);
             }
         }
@@ -61,6 +62,7 @@ public final class AutomationCurve {
     public static Builder busGain(int busIndex) {
         return new Builder(TargetType.BUS_GAIN, busIndex);
     }
+    public static Builder trackGain(int trackIndex) { return new Builder(TargetType.TRACK_GAIN,trackIndex); }
 
     public TargetType targetType() {
         return targetType;

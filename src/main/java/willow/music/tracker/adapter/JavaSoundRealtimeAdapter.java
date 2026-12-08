@@ -35,7 +35,7 @@ public final class JavaSoundRealtimeAdapter implements AutoCloseable {
         }
         public static Settings defaults(int frames, double ms) {
             return new Settings(Math.max(256, Math.min(2048, frames)), Math.max(20, Math.min(250, ms)),
-                    8, 2, .5, Mode.BUFFERED);
+                    8, 4, .5, Mode.BUFFERED);
         }
     }
 
@@ -199,6 +199,14 @@ public final class JavaSoundRealtimeAdapter implements AutoCloseable {
                 }
             }
             if (!running || closing) return;
+            // Prime the software reservoir too. Starting the device with an empty software queue
+            // exposed the first few JIT-heavy renders even though hardware prefill was correct.
+            if (settings.mode() == Mode.BUFFERED) {
+                while (running && !closing && ring.size() < settings.targetFillBlocks()) {
+                    LockSupport.parkNanos(this,100_000L);
+                }
+                if (!running || closing) return;
+            }
             deviceStarted = true;
             device.start();
             inPrefill = false;
@@ -258,7 +266,10 @@ public final class JavaSoundRealtimeAdapter implements AutoCloseable {
         byte[] pcm;
         while (running && (pcm = ring.consumerBuffer()) == null) {
             if (closing) return null;
-            if (!startup && openBufferBytes - device.available() <= settings.writeFrames() * 4) {
+            // A temporarily empty ring is a wait, not a reason to insert a whole silence block
+            // while the device still holds 10+ ms of valid audio. Reserve only ~1 ms for writing.
+            int guardBytes = Math.max(16,player.getSampleRate()/1000) * 4;
+            if (!startup && openBufferBytes - device.available() <= guardBytes) {
                 if (settings.timingEnabled()) consumerWaitStats.record(System.nanoTime() - t, 0);
                 return null;
             }

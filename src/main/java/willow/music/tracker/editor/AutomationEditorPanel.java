@@ -192,9 +192,11 @@ public final class AutomationEditorPanel extends JPanel {
         }
 
         private void commitLane(AutomationCurve template, List<AutomationCurve.Point> pts) {
-            AutomationCurve.Builder b = (template.targetType() == AutomationCurve.TargetType.TRACK_FILTER_CUTOFF_HZ)
-                    ? AutomationCurve.trackFilterCutoff(template.targetIndex())
-                    : AutomationCurve.busGain(template.targetIndex());
+            AutomationCurve.Builder b = switch (template.targetType()) {
+                case TRACK_FILTER_CUTOFF_HZ -> AutomationCurve.trackFilterCutoff(template.targetIndex());
+                case TRACK_GAIN -> AutomationCurve.trackGain(template.targetIndex());
+                case BUS_GAIN -> AutomationCurve.busGain(template.targetIndex());
+            };
             for (AutomationCurve.Point p : pts) {
                 b.point(p.tick(), p.value(), p.interpolation());
             }
