@@ -106,16 +106,16 @@ public final class Fc14VoiceState {
             } else if (vibratoDepth != 0) {
                 vibratoValue += vibratoSpeed * vibratoDirection;
                 if (vibratoValue < 0 || vibratoValue > vibratoDepth * 2) {
-                    vibratoValue = Math.clamp(vibratoValue, 0, vibratoDepth * 2);
+                    vibratoValue = clamp(vibratoValue, 0, vibratoDepth * 2);
                     vibratoDirection = -vibratoDirection;
                 }
             }
             if ((tick & 1) == 0) {
                 if (pitchBendLeft > 0) {
                     pitchBendLeft--;
-                    pitchBend = Math.clamp(pitchBend - pitchBendStep, -4096, 4096);
+                    pitchBend = clamp(pitchBend - pitchBendStep, -4096, 4096);
                 }
-                rowBend = Math.clamp(rowBend - rowBendStep, -4096, 4096);
+                rowBend = clamp(rowBend - rowBendStep, -4096, 4096);
             }
             float target = volume / 64f;
             volumeRamp = Math.max(1, rate / 1000);
@@ -132,9 +132,13 @@ public final class Fc14VoiceState {
                 period += (vibratoValue - vibratoDepth) << shift;
             }
             // Use the player's 1/16 Hz PAL rate resolution to avoid phase drift on held notes.
-            double frequency = Math.floor(AMIGA_CLOCK * 16 / Math.clamp(period, 113, 3424)) / 16;
+            double frequency = Math.floor(AMIGA_CLOCK * 16 / clamp(period, 113, 3424)) / 16;
             increment = frequency * tuning / rate;
         }
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static int period(int note) {
@@ -229,7 +233,7 @@ public final class Fc14VoiceState {
         if (volumeBendLeft > 0) {
             if ((tick & 1) == 0) {
                 volumeBendLeft--;
-                volume = Math.clamp(volume + volumeBendStep, 0, 64);
+                volume = clamp(volume + volumeBendStep, 0, 64);
             }
             return;
         }
@@ -252,7 +256,7 @@ public final class Fc14VoiceState {
                 case 0xEA -> {
                     volumeBendStep = (byte) bank.volumeAt(volumePc++, 0);
                     volumeBendLeft = Math.max(0, bank.volumeAt(volumePc++, 0) - 1);
-                    volume = Math.clamp(volume + volumeBendStep, 0, 64);
+                    volume = clamp(volume + volumeBendStep, 0, 64);
                     return;
                 }
                 default -> {

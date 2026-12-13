@@ -35,7 +35,7 @@ class RealtimeOutputTest {
             assertTrue(adapter.getWrittenFrames() >= 5000);
             assertEquals(750, device.prefillBytes / 4);
             assertEquals(750, adapter.getPrefillFrames());
-            assertTrue(player.threadId != Thread.currentThread().threadId());
+            assertTrue(player.threadId != Thread.currentThread().getId());
             assertFalse(player.changedOwner);
             byte[] pcm = device.bytes.toByteArray();
             // After startup fade, every unique ramp sample must occur in order despite 68-byte writes.
@@ -111,7 +111,7 @@ class RealtimeOutputTest {
         long threadId;
         boolean changedOwner;
         public void render(float[] l, float[] r, int offset, int frames) {
-            long owner = Thread.currentThread().threadId();
+            long owner = Thread.currentThread().getId();
             if (threadId != 0 && threadId != owner) changedOwner = true;
             threadId = owner;
             for (int i = 0; i < frames; i++, frame++) {

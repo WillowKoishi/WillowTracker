@@ -26,8 +26,8 @@
    - 如果游戏侧存在多个控制来源（UI 点击线程、网络包处理线程、ClientTick 线程），**必须在宿主侧显式串行化**（统一投递到 Minecraft Client 主线程，或使用同一把宿主轻量锁包裹生产者调用），**绝对禁止** 多线程无保护并发写入 `TrackerPlayer`。
    - 调用 `TrackerPlayer.render(left, right, offset, frames)` 的音频拉流线程必须唯一，且每次迭代 **禁止** `new` 缓冲区、禁止解码 WTK、禁止调用 `TrackerCompiler.compile()`、禁止执行文件 I/O。
 4. **Java 版本与 Minecraft 兼容性先核验**
-   - WillowTracker 当前 `options.release.set(21)`（**Java 21** 字节码），原生匹配 **Minecraft 1.20.5+ / 1.21+（Java 21）**。
-   - 如果目标模组是 **Minecraft 1.20.1 / Java 17**，**不得假定可直接运行**——需先由维护者确认是否提供 Java 17 兼容编译分支，不要在未确认的情况下擅自降级语法破坏上游仓库。
+   - WillowTracker 当前 `options.release.set(17)`（**Java 17** 字节码），原生兼容 **Minecraft 1.20.1（Java 17）** 以及 **Minecraft 1.20.5+ / 1.21+（Java 21+）**。
+   - 若目标环境低于 Java 17（例如旧版 Minecraft 1.16.5 / Java 8），**不得假定可直接运行**，请先与维护者确认兼容方案。
 5. **版权与安全边界**
    - WTK 文件是纯声明式数据，Core 不会执行任意 Java 类或脚本。所有公开测试/示例使用原创 `.wtk`；第三方授权曲目由模组维护者按实际授权独立打包部署。
 6. **实事求是汇报验证边界**

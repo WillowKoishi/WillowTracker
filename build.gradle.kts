@@ -14,8 +14,8 @@ allprojects {
 subprojects {
     plugins.withType<JavaPlugin> {
         extensions.configure<JavaPluginExtension> {
-            sourceCompatibility = JavaVersion.VERSION_21
-            targetCompatibility = JavaVersion.VERSION_21
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
             withSourcesJar()
         }
 
@@ -26,7 +26,7 @@ subprojects {
 
         tasks.withType<JavaCompile>().configureEach {
             options.encoding = "UTF-8"
-            options.release.set(21)
+            options.release.set(17)
             options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-serial"))
         }
 

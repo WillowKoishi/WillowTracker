@@ -1,6 +1,6 @@
 # WillowTracker
 
-**WillowTracker** 是一个独立、可嵌入、**零第三方运行时依赖**的纯 Java 21 数据驱动 Tracker 音频引擎与 90 年代经典风格中文桌面音序器。
+**WillowTracker** 是一个独立、可嵌入、**零第三方运行时依赖**的纯 Java 17+ 数据驱动 Tracker 音频引擎与 90 年代经典风格中文桌面音序器。
 
 > Core 是解释器，WTK 是音乐，Editor 是创作工具，Host 是运行环境。
 

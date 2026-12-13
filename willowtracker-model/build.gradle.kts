@@ -14,7 +14,7 @@ val checkModuleBoundaries = tasks.register("checkModuleBoundaries") {
         val jarFile = tasks.jar.get().archiveFile.get().asFile
         val jdepsBin = File(System.getProperty("java.home"), if (System.getProperty("os.name").lowercase().contains("win")) "bin/jdeps.exe" else "bin/jdeps")
         val out = ByteArrayOutputStream()
-        val proc = ProcessBuilder(jdepsBin.absolutePath, "--multi-release", "21", "-summary", jarFile.absolutePath)
+        val proc = ProcessBuilder(jdepsBin.absolutePath, "--multi-release", "17", "-summary", jarFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         proc.inputStream.copyTo(out)
@@ -26,7 +26,7 @@ val checkModuleBoundaries = tasks.register("checkModuleBoundaries") {
         }
         val forbidden = listOf("willow.music.tracker.editor", "willow.music.tracker.adapter", "willow.music.tracker.codec", "willow.music.tracker.presets", "willow.music.tracker.examples")
         val detail = ByteArrayOutputStream()
-        val p2 = ProcessBuilder(jdepsBin.absolutePath, "--multi-release", "21", "-v", jarFile.absolutePath)
+        val p2 = ProcessBuilder(jdepsBin.absolutePath, "--multi-release", "17", "-v", jarFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         p2.inputStream.copyTo(detail)

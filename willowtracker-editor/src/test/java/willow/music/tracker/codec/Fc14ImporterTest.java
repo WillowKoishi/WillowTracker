@@ -23,7 +23,7 @@ class Fc14ImporterTest {
         assertEquals(4, module.arrangement().size());
         var notes = module.patterns().get("fc14_voice_1").events();
         assertEquals(2, notes.size(), "A transposition must keep the original note held");
-        assertEquals(List.of(new NoteEvent.PitchChange(7680, 5, 0)), notes.getFirst().pitchChanges());
+        assertEquals(List.of(new NoteEvent.PitchChange(7680, 5, 0)), notes.get(0).pitchChanges());
         assertSame(module.instruments().get("fc14_0").fc14Patch().bank(),
                 module.instruments().get("fc14_1").fc14Patch().bank());
 
@@ -31,7 +31,7 @@ class Fc14ImporterTest {
         model.loadModule(module);
         var editable = model.extractNotes("fc14_voice_1");
         model.updatePatternNotes("fc14_voice_1", module.lengthTicks(), editable);
-        assertEquals(notes.getFirst().pitchChanges(), model.extractNotes("fc14_voice_1").getFirst().pitchChanges());
+        assertEquals(notes.get(0).pitchChanges(), model.extractNotes("fc14_voice_1").get(0).pitchChanges());
 
         var config = EngineConfig.defaults();
         long target = 7920;

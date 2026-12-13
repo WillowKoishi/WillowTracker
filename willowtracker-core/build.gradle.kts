@@ -29,7 +29,7 @@ val checkModuleBoundaries = tasks.register("checkModuleBoundaries") {
         val jdepsBin = File(System.getProperty("java.home"), if (System.getProperty("os.name").lowercase().contains("win")) "bin/jdeps.exe" else "bin/jdeps")
         val out = ByteArrayOutputStream()
         val proc = ProcessBuilder(
-            jdepsBin.absolutePath, "--multi-release", "21",
+            jdepsBin.absolutePath, "--multi-release", "17",
             "--class-path", modelJar.absolutePath,
             "-summary", jarFile.absolutePath
         ).redirectErrorStream(true).start()
